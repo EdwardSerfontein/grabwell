@@ -3,14 +3,25 @@
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{anyhow, bail, Context, Result};
 use sha2::{Digest, Sha256};
 
-use super::paths::{bin_dir, exe, hidden_command};
+use super::paths::{bin_dir, exe, hidden_command, now_millis};
 use crate::api::types::{ToolProgress, ToolStatus};
 
-const UA: &str = concat!("Grabwell/", env!("CARGO_PKG_VERSION"));
+const UA: &str = concat!("Reelstow/", env!("CARGO_PKG_VERSION"));
+
+#[allow(dead_code)]
+enum Pack {
+    /// A single executable, saved as bin/<name>.exe.
+    Exe,
+    /// A zip; these entries (by file name) are extracted into bin/.
+    Entries(&'static [&'static str]),
+    /// A zip holding a whole program folder, unpacked as bin/<name>/.
+    Folder,
+}
 
 struct ToolSpec {
     name: &'static str,
@@ -18,32 +29,47 @@ struct ToolSpec {
     checksum_url: &'static str,
     /// File name as listed in the checksum file.
     checksum_name: &'static str,
-    /// For zip archives: entries (by file name) to extract into bin/.
-    extract: &'static [&'static str],
+    pack: Pack,
+}
+
+/// Set while tools are being installed or updated; no download starts meanwhile.
+static BUSY: AtomicBool = AtomicBool::new(false);
+
+pub fn busy() -> bool {
+    BUSY.load(Ordering::SeqCst)
+}
+
+struct BusyGuard;
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        BUSY.store(false, Ordering::SeqCst);
+    }
 }
 
 #[cfg(windows)]
 const TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "yt-dlp",
-        url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe",
+        // The folder build starts several seconds faster than the one-file .exe,
+        // which unpacks itself to a temp folder on every run.
+        url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_win.zip",
         checksum_url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS",
-        checksum_name: "yt-dlp.exe",
-        extract: &[],
+        checksum_name: "yt-dlp_win.zip",
+        pack: Pack::Folder,
     },
     ToolSpec {
         name: "ffmpeg",
         url: "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
         checksum_url: "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/checksums.sha256",
         checksum_name: "ffmpeg-master-latest-win64-gpl.zip",
-        extract: &["ffmpeg.exe", "ffprobe.exe"],
+        pack: Pack::Entries(&["ffmpeg.exe", "ffprobe.exe"]),
     },
     ToolSpec {
         name: "deno",
         url: "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip",
         checksum_url: "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip.sha256sum",
         checksum_name: "deno-x86_64-pc-windows-msvc.zip",
-        extract: &["deno.exe"],
+        pack: Pack::Entries(&["deno.exe"]),
     },
 ];
 
@@ -110,13 +136,23 @@ fn version_of(name: &str, path: &Path) -> Option<String> {
 
 /// Install any missing tool (or all tools when `force` is set), reporting progress.
 pub fn install(force: bool, report: &dyn Fn(ToolProgress)) -> Result<()> {
+    install_some(force, None, report)
+}
+
+/// Like [install], limited to one tool when `only` is set.
+pub fn install_some(force: bool, only: Option<&str>, report: &dyn Fn(ToolProgress)) -> Result<()> {
+    BUSY.store(true, Ordering::SeqCst);
+    let _guard = BusyGuard;
+    cleanup_legacy();
     let client = client()?;
     let mut failures = Vec::new();
     for spec in TOOLS {
-        let have_all = if spec.extract.is_empty() {
-            exe(spec.name).exists()
-        } else {
-            spec.extract.iter().all(|f| bin_dir().join(f).exists())
+        if only.is_some_and(|o| o != spec.name) {
+            continue;
+        }
+        let have_all = match spec.pack {
+            Pack::Exe | Pack::Folder => exe(spec.name).exists(),
+            Pack::Entries(files) => files.iter().all(|f| bin_dir().join(f).exists()),
         };
         if have_all && !force {
             continue;
@@ -188,9 +224,7 @@ fn install_one(
         bail!("checksum mismatch (expected {expected}, got {actual})");
     }
 
-    if spec.extract.is_empty() {
-        replace_file(&tmp, &exe(spec.name))?;
-    } else {
+    if !matches!(spec.pack, Pack::Exe) {
         report(ToolProgress {
             tool: spec.name.into(),
             stage: "extract".into(),
@@ -198,10 +232,16 @@ fn install_one(
             total: 0,
             message: None,
         });
-        extract_entries(&tmp, spec.extract)?;
+    }
+    let result = match spec.pack {
+        Pack::Exe => replace_file(&tmp, &exe(spec.name)),
+        Pack::Entries(files) => extract_entries(&tmp, files),
+        Pack::Folder => extract_folder(&tmp, &bin_dir().join(spec.name)),
+    };
+    if !matches!(spec.pack, Pack::Exe) {
         let _ = std::fs::remove_file(&tmp);
     }
-    Ok(())
+    result
 }
 
 /// Download the checksum file and find the hash for this tool's file.
@@ -292,6 +332,89 @@ fn extract_entries(zip_path: &Path, wanted: &[&str]) -> Result<()> {
         bail!("archive is missing expected files {wanted:?}");
     }
     Ok(())
+}
+
+/// Unpack a whole zip into `dest`, replacing the previous folder only once all went well.
+fn extract_folder(zip_path: &Path, dest: &Path) -> Result<()> {
+    let staging = dest.with_extension("new");
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir_all(&staging)?;
+    let file = File::open(zip_path)?;
+    let mut archive = zip::ZipArchive::new(file).context("opening archive")?;
+    archive.extract(&staging).context("unpacking archive")?;
+    let name = dest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    if !staging.join(format!("{name}.exe")).exists() {
+        bail!("archive does not contain the program");
+    }
+    if dest.exists() {
+        let old = dest.with_extension("old");
+        let _ = std::fs::remove_dir_all(&old);
+        std::fs::rename(dest, &old)
+            .with_context(|| format!("replacing {} (is it in use?)", dest.display()))?;
+        let _ = std::fs::remove_dir_all(&old);
+    }
+    std::fs::rename(&staging, dest)?;
+    Ok(())
+}
+
+/// Earlier versions kept yt-dlp as one file; the folder build replaces it.
+fn cleanup_legacy() {
+    let old = bin_dir().join("yt-dlp.exe");
+    if old.is_file() {
+        let _ = std::fs::remove_file(old);
+    }
+}
+
+// ---------------------------------------------------------------- updates
+
+const UPDATE_STAMP: &str = "last_update_check";
+
+/// Latest yt-dlp release tag, read from GitHub's "latest" redirect (no API quota).
+fn latest_ytdlp_version() -> Result<String> {
+    let c =reqwest::blocking::Client::builder()
+        .user_agent(UA)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(20))
+        .build()?;
+    let resp = c.head("https://github.com/yt-dlp/yt-dlp/releases/latest").send()?;
+    let loc = resp
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| anyhow!("no release redirect"))?;
+    let tag = loc.rsplit('/').next().unwrap_or("").trim().to_string();
+    if tag.is_empty() {
+        bail!("no release tag");
+    }
+    Ok(tag)
+}
+
+/// Update yt-dlp when a newer release exists. Checks at most every `min_hours`.
+/// Returns the new version when it updated.
+pub fn auto_update(min_hours: u64, report: &dyn Fn(ToolProgress)) -> Result<Option<String>> {
+    let stamp = bin_dir().join(UPDATE_STAMP);
+    let last: i64 = std::fs::read_to_string(&stamp)
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
+    if now_millis() - last < (min_hours as i64) * 3_600_000 {
+        return Ok(None);
+    }
+    report(ToolProgress {
+        tool: "yt-dlp".into(),
+        stage: "check".into(),
+        downloaded: 0,
+        total: 0,
+        message: None,
+    });
+    let latest = latest_ytdlp_version()?;
+    let installed = version_of("yt-dlp", &exe("yt-dlp")).unwrap_or_default();
+    let _ = std::fs::write(&stamp, now_millis().to_string());
+    if installed == latest {
+        return Ok(None);
+    }
+    install_some(true, Some("yt-dlp"), report)?;
+    Ok(Some(latest))
 }
 
 fn replace_file(from: &Path, to: &PathBuf) -> Result<()> {

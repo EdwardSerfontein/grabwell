@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "dev.grabwell" "\0"
-            VALUE "FileDescription", "grabwell" "\0"
+            VALUE "CompanyName", "dev.reelstow" "\0"
+            VALUE "FileDescription", "reelstow" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "grabwell" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 dev.grabwell. All rights reserved." "\0"
-            VALUE "OriginalFilename", "grabwell.exe" "\0"
-            VALUE "ProductName", "grabwell" "\0"
+            VALUE "InternalName", "reelstow" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 dev.reelstow. All rights reserved." "\0"
+            VALUE "OriginalFilename", "reelstow.exe" "\0"
+            VALUE "ProductName", "reelstow" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

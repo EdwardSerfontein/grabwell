@@ -4,8 +4,19 @@ import 'package:flutter/services.dart';
 import '../app_state.dart';
 import '../format.dart';
 import '../rust/api/types.dart';
+import 'analysis_card.dart';
 import 'download_tile.dart';
+import 'search_results.dart';
 import 'settings_dialog.dart';
+
+/// Quality choices for links queued without analysis (batch, quick download).
+const quickPresets = <(String, String)>[
+  ('v:best', 'Best video (MP4)'),
+  ('v:1080', '1080p video'),
+  ('v:720', '720p video'),
+  ('a:mp3', 'MP3 audio'),
+  ('a:m4a', 'M4A audio'),
+];
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.state});
@@ -17,159 +28,389 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  final _url = TextEditingController();
-  final _urlFocus = FocusNode();
-  bool _analyzing = false;
+  final _input = TextEditingController();
+  final _inputFocus = FocusNode();
+  final _listSearch = TextEditingController();
+  final _scroll = ScrollController();
+  bool _busy = false;
   bool _allowPlaylist = true;
   String? _error;
   MediaInfo? _info;
-  QualityPreset? _preset;
+  List<SearchResult>? _results;
+  String _resultsFor = '';
 
   AppState get state => widget.state;
 
-  bool get _urlHasPlaylist =>
-      _url.text.contains('list=') || _url.text.contains('/playlist');
+  String get _text => _input.text.trim();
+  List<String> get _links => extractLinks(_text);
+  bool get _isLink => _links.length == 1 && _text == _links.first;
+  bool get _hasPlaylist => _isLink && (_text.contains('list=') || _text.contains('/playlist'));
 
   @override
   void initState() {
     super.initState();
-    _url.addListener(() => setState(() {}));
+    _input.addListener(() => setState(() {}));
+    state.focusRequest.addListener(_onFocusRequest);
   }
 
   @override
   void dispose() {
-    _url.dispose();
-    _urlFocus.dispose();
+    state.focusRequest.removeListener(_onFocusRequest);
+    _input.dispose();
+    _inputFocus.dispose();
+    _listSearch.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
-  Future<void> _paste() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = data?.text?.trim();
-    if (text == null || text.isEmpty) return;
-    _url.text = text;
-    _analyze();
+  void _onFocusRequest() {
+    if (state.focusRequest.value == null) return;
+    state.setFilter(DownloadFilter.all);
+    state.setQuery('');
+    _listSearch.clear();
+    if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
-  Future<void> _analyze() async {
-    final url = _url.text.trim();
-    if (url.isEmpty || _analyzing) return;
+  Future<void> _paste() async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim();
+    if (text == null || text.isEmpty) return;
+    _input.text = text;
+    _go();
+  }
+
+  /// Analyse a link, queue several links, or search YouTube — whatever was typed.
+  Future<void> _go() async {
+    final text = _text;
+    if (text.isEmpty || _busy) return;
+    state.dismissClipboardLink();
     if (!state.toolsReady) {
-      setState(() => _error = 'Still setting up download tools — try again in a moment.');
+      setState(() => _error = 'Still setting up the download tools. Try again in a moment.');
       return;
     }
+    final links = _links;
+    if (links.length > 1) {
+      await _batch(links);
+      return;
+    }
+    if (links.length == 1) {
+      await _analyze(links.first);
+    } else {
+      await _search(text);
+    }
+  }
+
+  Future<void> _analyze(String url, {bool? playlist}) async {
+    state.dismissClipboardLink();
     setState(() {
-      _analyzing = true;
+      _busy = true;
       _error = null;
       _info = null;
-      _preset = null;
     });
     try {
-      final info = await state.analyze(url,
-          allowPlaylist: _urlHasPlaylist && _allowPlaylist);
+      final allow = playlist ??
+          ((url.contains('list=') || url.contains('/playlist')) && _allowPlaylist);
+      final info = await state.analyze(url, allowPlaylist: allow);
       setState(() {
         _info = info;
-        _preset = info.presets.isNotEmpty ? info.presets.first : null;
+        _results = null;
       });
     } catch (e) {
       setState(() => _error = _cleanError(e));
     } finally {
-      setState(() => _analyzing = false);
+      setState(() => _busy = false);
     }
   }
 
-  String _cleanError(Object e) {
-    final s = e.toString();
-    return s.replaceFirst(RegExp(r'^AnyhowException\((.*)\)$', dotAll: true), r'$1');
+  Future<void> _search(String query) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+      _info = null;
+      _results = null;
+    });
+    try {
+      final results = await state.search(query);
+      setState(() {
+        _results = results;
+        _resultsFor = query;
+      });
+    } catch (e) {
+      setState(() => _error = _cleanError(e));
+    } finally {
+      setState(() => _busy = false);
+    }
   }
 
-  Future<void> _download() async {
-    final info = _info;
-    final preset = _preset;
-    if (info == null || preset == null) return;
-    await state.download(info, preset);
-    setState(() {
-      _info = null;
-      _preset = null;
-      _url.clear();
-    });
-    _urlFocus.requestFocus();
+  Future<void> _batch(List<String> links) async {
+    final preset = await showDialog<(String, String)>(
+      context: context,
+      builder: (_) => _BatchDialog(links: links, lastKey: state.settings.lastPresetKey),
+    );
+    if (preset == null) return;
+    await state.downloadLinks(links, preset.$1, preset.$2);
+    _input.clear();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Added ${links.length} downloads')));
+    }
   }
+
+  String _cleanError(Object e) => e
+      .toString()
+      .replaceFirst(RegExp(r'^AnyhowException\((.*)\)$', dotAll: true), r'$1')
+      .trim();
+
+  void _closePanels() => setState(() {
+        _info = null;
+        _results = null;
+        _error = null;
+      });
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: state,
-      builder: (context, _) {
-        final scheme = Theme.of(context).colorScheme;
-        return Scaffold(
-          appBar: AppBar(
-            title: const Text('Grabwell'),
-            actions: [
-              if (state.downloads.any((d) => !_isActive(d)))
-                TextButton.icon(
-                  onPressed: state.clearFinished,
-                  icon: const Icon(Icons.clear_all),
-                  label: const Text('Clear finished'),
-                ),
-              IconButton(
-                tooltip: 'Settings',
-                icon: const Icon(Icons.settings_outlined),
-                onPressed: () => showDialog(
-                    context: context,
-                    builder: (_) => SettingsDialog(state: state)),
-              ),
-              const SizedBox(width: 8),
-            ],
-          ),
-          body: Column(
-            children: [
-              if (!state.toolsReady || state.installingTools) _toolsBanner(scheme),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: _urlBar(),
-              ),
-              if (_urlHasPlaylist)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: CheckboxListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    controlAffinity: ListTileControlAffinity.leading,
-                    value: _allowPlaylist,
-                    onChanged: (v) => setState(() => _allowPlaylist = v ?? true),
-                    title: const Text('Download the whole playlist'),
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyL, control: true): () =>
+            _inputFocus.requestFocus(),
+        const SingleActivator(LogicalKeyboardKey.escape): _closePanels,
+      },
+      child: ListenableBuilder(
+        listenable: state,
+        builder: (context, _) {
+          final scheme = Theme.of(context).colorScheme;
+          return Scaffold(
+            appBar: AppBar(
+              title: const Text('Reelstow'),
+              actions: [
+                if (state.activeCount > 0)
+                  TextButton.icon(
+                    onPressed: state.pauseAll,
+                    icon: const Icon(Icons.pause),
+                    label: const Text('Pause all'),
                   ),
+                if (state.pausedCount > 0)
+                  TextButton.icon(
+                    onPressed: state.resumeAll,
+                    icon: const Icon(Icons.play_arrow),
+                    label: Text('Resume ${state.pausedCount}'),
+                  ),
+                IconButton(
+                  tooltip: 'Open download folder',
+                  icon: const Icon(Icons.folder_open_outlined),
+                  onPressed: () => state.open(state.settings.outputDir),
                 ),
-              if (_error != null)
+                IconButton(
+                  tooltip: 'Settings',
+                  icon: const Icon(Icons.settings_outlined),
+                  onPressed: () => showDialog(
+                      context: context, builder: (_) => SettingsDialog(state: state)),
+                ),
+                const SizedBox(width: 8),
+              ],
+            ),
+            body: Column(
+              children: [
+                if (!state.toolsReady || state.installingTools) _toolsBanner(scheme),
+                if (state.updateNote != null) _updateBanner(scheme),
+                if (state.clipboardLink != null && _info == null && !_busy)
+                  _clipboardBanner(scheme, state.clipboardLink!),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                  child: Card(
-                    color: scheme.errorContainer,
-                    child: ListTile(
-                      leading: Icon(Icons.error_outline, color: scheme.onErrorContainer),
-                      title: SelectableText(_error!,
-                          style: TextStyle(color: scheme.onErrorContainer)),
-                      trailing: IconButton(
-                          icon: const Icon(Icons.close),
-                          onPressed: () => setState(() => _error = null)),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                  child: _inputBar(),
+                ),
+                if (_hasPlaylist)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: _allowPlaylist,
+                      onChanged: (v) => setState(() => _allowPlaylist = v ?? true),
+                      title: const Text('Get the whole playlist, not just this video'),
                     ),
                   ),
-                ),
-              if (_info != null) _analysisCard(_info!, scheme),
-              const Divider(height: 1),
-              Expanded(child: _downloadList()),
-            ],
-          ),
-        );
-      },
+                if (_error != null) _errorCard(scheme),
+                if (_info != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: AnalysisCard(
+                      key: ValueKey(_info!.url + _info!.id),
+                      info: _info!,
+                      state: state,
+                      onClose: _closePanels,
+                      onDownloaded: () {
+                        setState(() => _info = null);
+                        _input.clear();
+                        _inputFocus.requestFocus();
+                      },
+                    ),
+                  ),
+                if (_results != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: SearchResults(
+                      query: _resultsFor,
+                      results: _results!,
+                      onClose: () => setState(() => _results = null),
+                      onChoose: (r) => _analyze(r.url, playlist: false),
+                      onQuick: (r, key, label) async {
+                        await state.downloadLinks([r.url], key, label);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Added "${r.title}"')));
+                        }
+                      },
+                    ),
+                  ),
+                _listHeader(scheme),
+                const Divider(height: 1),
+                Expanded(child: _downloadList()),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 
-  bool _isActive(DownloadItem d) =>
-      d.status == DownloadStatus.queued ||
-      d.status == DownloadStatus.downloading ||
-      d.status == DownloadStatus.processing;
+  Widget _inputBar() {
+    final links = _links;
+    final (IconData icon, String label) = links.length > 1
+        ? (Icons.playlist_add, 'Add ${links.length} links')
+        : links.length == 1
+            ? (Icons.travel_explore, 'Analyze')
+            : (Icons.search, 'Search');
+    return Row(
+      children: [
+        Expanded(
+          child: TextField(
+            controller: _input,
+            focusNode: _inputFocus,
+            autofocus: true,
+            minLines: 1,
+            maxLines: links.length > 1 ? 4 : 1,
+            onSubmitted: (_) => _go(),
+            textInputAction: TextInputAction.go,
+            decoration: InputDecoration(
+              hintText: 'Paste a link (or several), or type to search YouTube',
+              prefixIcon: Icon(links.isEmpty && _text.isNotEmpty ? Icons.search : Icons.link),
+              border: const OutlineInputBorder(),
+              suffixIcon: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_text.isNotEmpty)
+                    IconButton(
+                      tooltip: 'Clear',
+                      icon: const Icon(Icons.close),
+                      onPressed: () {
+                        _input.clear();
+                        _inputFocus.requestFocus();
+                      },
+                    ),
+                  IconButton(
+                    tooltip: 'Paste and go',
+                    icon: const Icon(Icons.content_paste_go),
+                    onPressed: _paste,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        SizedBox(
+          height: 52,
+          child: FilledButton.icon(
+            onPressed: _busy || _text.isEmpty ? null : _go,
+            icon: _busy
+                ? const SizedBox(
+                    width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : Icon(icon),
+            label: Text(_busy ? (links.isEmpty ? 'Searching…' : 'Reading…') : label),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _errorCard(ColorScheme scheme) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Card(
+        color: scheme.errorContainer,
+        child: ListTile(
+          leading: Icon(Icons.error_outline, color: scheme.onErrorContainer),
+          title: SelectableText(_error!, style: TextStyle(color: scheme.onErrorContainer)),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_error!.contains('Settings'))
+                TextButton(
+                  onPressed: () => showDialog(
+                      context: context, builder: (_) => SettingsDialog(state: state)),
+                  child: const Text('Open Settings'),
+                ),
+              IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => setState(() => _error = null)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _clipboardBanner(ColorScheme scheme, String link) {
+    return Material(
+      color: scheme.primaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+        child: Row(
+          children: [
+            Icon(Icons.content_paste, color: scheme.onPrimaryContainer, size: 20),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text('Link copied: $link',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: scheme.onPrimaryContainer)),
+            ),
+            FilledButton.tonal(
+              onPressed: () {
+                _input.text = link;
+                _analyze(link);
+              },
+              child: const Text('Analyze'),
+            ),
+            IconButton(
+              tooltip: 'Dismiss',
+              icon: const Icon(Icons.close),
+              onPressed: state.dismissClipboardLink,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _updateBanner(ColorScheme scheme) {
+    return Material(
+      color: scheme.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: Row(
+          children: [
+            const SizedBox(
+                width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+            const SizedBox(width: 12),
+            Text(state.updateNote!,
+                style: TextStyle(color: scheme.onSecondaryContainer)),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _toolsBanner(ColorScheme scheme) {
     final p = state.toolProgress;
@@ -178,7 +419,7 @@ class _HomePageState extends State<HomePage> {
     if (state.toolsError != null && !state.installingTools) {
       text = 'Could not install download tools: ${state.toolsError}';
     } else if (p == null) {
-      text = 'Preparing download tools…';
+      text = 'Preparing download tools (first run only)…';
     } else {
       final total = p.total;
       value = total > 0 ? p.downloaded / total : null;
@@ -203,13 +444,9 @@ class _HomePageState extends State<HomePage> {
                 Icon(Icons.build_circle_outlined, color: scheme.onSecondaryContainer),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Text(text,
-                      style: TextStyle(color: scheme.onSecondaryContainer)),
-                ),
+                    child: Text(text, style: TextStyle(color: scheme.onSecondaryContainer))),
                 if (!state.installingTools)
-                  TextButton(
-                      onPressed: () => state.installTools(),
-                      child: const Text('Retry')),
+                  TextButton(onPressed: () => state.installTools(), child: const Text('Retry')),
               ],
             ),
             if (state.installingTools) ...[
@@ -222,162 +459,188 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _urlBar() {
-    return Row(
-      children: [
-        Expanded(
-          child: TextField(
-            controller: _url,
-            focusNode: _urlFocus,
-            autofocus: true,
-            onSubmitted: (_) => _analyze(),
-            decoration: InputDecoration(
-              hintText: 'Paste a video, playlist or channel link',
-              prefixIcon: const Icon(Icons.link),
-              border: const OutlineInputBorder(),
-              suffixIcon: IconButton(
-                tooltip: 'Paste',
-                icon: const Icon(Icons.content_paste),
-                onPressed: _paste,
+  Widget _listHeader(ColorScheme scheme) {
+    if (state.downloads.isEmpty) return const SizedBox.shrink();
+    String label(DownloadFilter f, String name) {
+      final n = state.count(f);
+      return n > 0 ? '$name ($n)' : name;
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final (f, name) in const [
+                    (DownloadFilter.all, 'All'),
+                    (DownloadFilter.active, 'In progress'),
+                    (DownloadFilter.completed, 'Done'),
+                    (DownloadFilter.failed, 'Failed'),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: FilterChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(label(f, name)),
+                        selected: state.filter == f,
+                        showCheckmark: false,
+                        onSelected: (_) => state.setFilter(f),
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
-        ),
-        const SizedBox(width: 12),
-        SizedBox(
-          height: 52,
-          child: FilledButton.icon(
-            onPressed: _analyzing || _url.text.trim().isEmpty ? null : _analyze,
-            icon: _analyzing
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.search),
-            label: Text(_analyzing ? 'Reading…' : 'Analyze'),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _analysisCard(MediaInfo info, ColorScheme scheme) {
-    final meta = [
-      if (info.uploader != null) info.uploader!,
-      if (info.isPlaylist) '${info.entryCount} videos',
-      if (!info.isPlaylist && info.durationSecs != null)
-        formatDuration(info.durationSecs),
-      if (info.extractor.isNotEmpty) info.extractor,
-    ].join(' · ');
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-      child: Card(
-        clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: SizedBox(
-                  width: 200,
-                  height: 112,
-                  child: info.thumbnail == null
-                      ? Container(
-                          color: scheme.surfaceContainerHighest,
-                          child: const Icon(Icons.movie_outlined, size: 40))
-                      : Image.network(info.thumbnail!,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => Container(
-                              color: scheme.surfaceContainerHighest,
-                              child: const Icon(Icons.movie_outlined, size: 40))),
-                ),
+          SizedBox(
+            width: 220,
+            height: 36,
+            child: TextField(
+              controller: _listSearch,
+              onChanged: state.setQuery,
+              decoration: InputDecoration(
+                hintText: 'Find in downloads',
+                prefixIcon: const Icon(Icons.search, size: 18),
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                border: const OutlineInputBorder(),
+                suffixIcon: _listSearch.text.isEmpty
+                    ? null
+                    : IconButton(
+                        iconSize: 16,
+                        icon: const Icon(Icons.close),
+                        onPressed: () {
+                          _listSearch.clear();
+                          state.setQuery('');
+                        },
+                      ),
               ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(info.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleMedium),
-                    const SizedBox(height: 4),
-                    Text(meta, style: Theme.of(context).textTheme.bodySmall),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final p in info.presets)
-                          ChoiceChip(
-                            avatar: Icon(
-                                p.kind == PresetKind.audio
-                                    ? Icons.music_note
-                                    : Icons.videocam_outlined,
-                                size: 18),
-                            label: Text(p.approxBytes != null
-                                ? '${p.label}  ·  ~${formatBytes(p.approxBytes!)}'
-                                : p.label),
-                            selected: _preset?.key == p.key,
-                            onSelected: (_) => setState(() => _preset = p),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        const Icon(Icons.folder_outlined, size: 18),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(state.settings.outputDir,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall),
-                        ),
-                        TextButton(
-                            onPressed: state.chooseOutputDir,
-                            child: const Text('Change')),
-                        const SizedBox(width: 8),
-                        FilledButton.icon(
-                          onPressed: _preset == null ? null : _download,
-                          icon: const Icon(Icons.download),
-                          label: const Text('Download'),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
+          const SizedBox(width: 8),
+          if (state.downloads.any((d) =>
+              d.status == DownloadStatus.completed ||
+              d.status == DownloadStatus.failed ||
+              d.status == DownloadStatus.cancelled))
+            TextButton.icon(
+              onPressed: state.clearFinished,
+              icon: const Icon(Icons.clear_all),
+              label: const Text('Clear finished'),
+            ),
+        ],
       ),
     );
   }
 
   Widget _downloadList() {
-    final items = state.downloads;
+    final items = state.visibleDownloads;
     if (items.isEmpty) {
+      final empty = state.downloads.isEmpty;
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.download_for_offline_outlined,
+            Icon(empty ? Icons.download_for_offline_outlined : Icons.filter_alt_off_outlined,
                 size: 64, color: Theme.of(context).colorScheme.outline),
             const SizedBox(height: 12),
-            const Text('Paste a link above to start downloading.'),
+            Text(empty
+                ? 'Paste a link above, or type a few words to search YouTube.'
+                : 'Nothing here with this filter.'),
+            if (empty) ...[
+              const SizedBox(height: 6),
+              Text('Tip: copy a link anywhere and Reelstow offers to grab it.',
+                  style: Theme.of(context).textTheme.bodySmall),
+            ],
           ],
         ),
       );
     }
     return ListView.separated(
+      controller: _scroll,
       padding: const EdgeInsets.symmetric(vertical: 8),
       itemCount: items.length,
       separatorBuilder: (_, _) => const SizedBox(height: 2),
-      itemBuilder: (_, i) =>
-          DownloadTile(key: ValueKey(items[i].id), item: items[i], state: state),
+      itemBuilder: (_, i) => DownloadTile(
+        key: ValueKey(items[i].id),
+        item: items[i],
+        state: state,
+        highlighted: state.focusRequest.value == items[i].id,
+      ),
+    );
+  }
+}
+
+/// Pick one quality for several pasted links.
+class _BatchDialog extends StatefulWidget {
+  const _BatchDialog({required this.links, required this.lastKey});
+
+  final List<String> links;
+  final String lastKey;
+
+  @override
+  State<_BatchDialog> createState() => _BatchDialogState();
+}
+
+class _BatchDialogState extends State<_BatchDialog> {
+  late (String, String) _preset =
+      quickPresets.where((p) => p.$1 == widget.lastKey).firstOrNull ?? quickPresets.first;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Download ${widget.links.length} links'),
+      content: SizedBox(
+        width: 560,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 200),
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final l in widget.links)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Text(l,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final p in quickPresets)
+                  ChoiceChip(
+                    label: Text(p.$2),
+                    selected: _preset.$1 == p.$1,
+                    onSelected: (_) => setState(() => _preset = p),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text('Each link downloads as a single video. Titles appear once they start.',
+                style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton.icon(
+          onPressed: () => Navigator.pop(context, _preset),
+          icon: const Icon(Icons.download),
+          label: const Text('Download all'),
+        ),
+      ],
     );
   }
 }

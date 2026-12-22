@@ -65,6 +65,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DownloadItem dco_decode_download_item(dynamic raw);
 
   @protected
+  DownloadOptions dco_decode_download_options(dynamic raw);
+
+  @protected
   DownloadRequest dco_decode_download_request(dynamic raw);
 
   @protected
@@ -80,13 +83,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
   List<DownloadItem> dco_decode_list_download_item(dynamic raw);
+
+  @protected
+  List<PlaylistEntry> dco_decode_list_playlist_entry(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
   List<QualityPreset> dco_decode_list_quality_preset(dynamic raw);
+
+  @protected
+  List<SearchResult> dco_decode_list_search_result(dynamic raw);
 
   @protected
   List<ToolStatus> dco_decode_list_tool_status(dynamic raw);
@@ -107,10 +119,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
+  PlaylistEntry dco_decode_playlist_entry(dynamic raw);
+
+  @protected
   PresetKind dco_decode_preset_kind(dynamic raw);
 
   @protected
   QualityPreset dco_decode_quality_preset(dynamic raw);
+
+  @protected
+  SearchResult dco_decode_search_result(dynamic raw);
 
   @protected
   ToolProgress dco_decode_tool_progress(dynamic raw);
@@ -170,6 +188,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DownloadItem sse_decode_download_item(SseDeserializer deserializer);
 
   @protected
+  DownloadOptions sse_decode_download_options(SseDeserializer deserializer);
+
+  @protected
   DownloadRequest sse_decode_download_request(SseDeserializer deserializer);
 
   @protected
@@ -185,7 +206,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
   List<DownloadItem> sse_decode_list_download_item(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PlaylistEntry> sse_decode_list_playlist_entry(
     SseDeserializer deserializer,
   );
 
@@ -194,6 +223,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<QualityPreset> sse_decode_list_quality_preset(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SearchResult> sse_decode_list_search_result(
     SseDeserializer deserializer,
   );
 
@@ -216,10 +250,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
+  PlaylistEntry sse_decode_playlist_entry(SseDeserializer deserializer);
+
+  @protected
   PresetKind sse_decode_preset_kind(SseDeserializer deserializer);
 
   @protected
   QualityPreset sse_decode_quality_preset(SseDeserializer deserializer);
+
+  @protected
+  SearchResult sse_decode_search_result(SseDeserializer deserializer);
 
   @protected
   ToolProgress sse_decode_tool_progress(SseDeserializer deserializer);
@@ -291,6 +331,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_download_item(DownloadItem self, SseSerializer serializer);
 
   @protected
+  void sse_encode_download_options(
+    DownloadOptions self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_download_request(
     DownloadRequest self,
     SseSerializer serializer,
@@ -312,8 +358,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_download_item(
     List<DownloadItem> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_playlist_entry(
+    List<PlaylistEntry> self,
     SseSerializer serializer,
   );
 
@@ -326,6 +381,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_quality_preset(
     List<QualityPreset> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_search_result(
+    List<SearchResult> self,
     SseSerializer serializer,
   );
 
@@ -354,10 +415,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_playlist_entry(PlaylistEntry self, SseSerializer serializer);
+
+  @protected
   void sse_encode_preset_kind(PresetKind self, SseSerializer serializer);
 
   @protected
   void sse_encode_quality_preset(QualityPreset self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_search_result(SearchResult self, SseSerializer serializer);
 
   @protected
   void sse_encode_tool_progress(ToolProgress self, SseSerializer serializer);

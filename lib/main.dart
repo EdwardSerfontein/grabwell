@@ -9,11 +9,11 @@ Future<void> main() async {
   await RustLib.init();
   final state = AppState();
   await state.start();
-  runApp(GrabwellApp(state: state));
+  runApp(ReelstowApp(state: state));
 }
 
-class GrabwellApp extends StatelessWidget {
-  const GrabwellApp({super.key, required this.state});
+class ReelstowApp extends StatelessWidget {
+  const ReelstowApp({super.key, required this.state});
 
   final AppState state;
 
@@ -21,7 +21,7 @@ class GrabwellApp extends StatelessWidget {
   Widget build(BuildContext context) {
     const seed = Color(0xFF4F7CFF);
     return MaterialApp(
-      title: 'Grabwell',
+      title: 'Reelstow',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.system,
       theme: ThemeData(

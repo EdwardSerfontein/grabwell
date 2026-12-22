@@ -1,20 +1,39 @@
-# Grabwell
+# Reelstow
 
 A desktop video/audio downloader: Flutter UI + Rust core, driving yt-dlp, ffmpeg and Deno.
 
 ## Features
 
-- Paste a link from YouTube or [any site yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md), see the title, thumbnail and size of each quality.
-- Video from 8K down to 144p (MP4), or audio as MP3 / M4A.
-- Whole playlists, saved into a folder per playlist with numbered files.
-- Download queue with parallel downloads, progress, speed and time left; cancel, retry, resume after restart.
-- Files are tagged for Windows Explorer and music players: title, artist, album, track number, year, cover art.
-- Downloads and verifies its own tools on first run; one click updates them.
+**Find and grab**
+- Paste a link from YouTube or [any site yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md) and see the title, thumbnail and size of every quality.
+- Or type a few words to **search YouTube** inside the app, with one-click MP3 or video downloads.
+- Paste **several links at once** and queue them all with one quality.
+- Copy a link anywhere: Reelstow offers to analyze it.
+
+**Choose exactly what you get**
+- Video from 8K down to 144p (MP4); audio as MP3, M4A, Opus, FLAC or WAV.
+- **Clips**: download just a part of a video (from 1:30 to 2:45).
+- **Subtitles** embedded in the video, in any language the video offers.
+- **Skip sponsor segments** on YouTube (SponsorBlock).
+- **Playlists**: tick which videos you want; saved in a folder per playlist with numbered files.
+
+**A queue that behaves**
+- Parallel downloads with progress, speed and time left, plus taskbar progress.
+- **Pause and resume** any download or all of them; downloads continue after a restart.
+- Speed limit, so downloads leave room for browsing and calls.
+- A Windows notification when a download finishes.
+- History with filters (in progress, done, failed) and search; open, show in folder, download again.
+
+**Good files, fewer failures**
+- Files are tagged for Windows Explorer and music players: title, artist, album, track number, year, genre, cover art.
+- Clear advice when something goes wrong (sign-in needed, age limit, network, disk full).
+- Sign-in from your browser for age-restricted or members-only videos.
+- Downloads and verifies its own tools on first run and keeps yt-dlp up to date automatically.
 
 ## Download
 
-Windows 10/11 (x64): get `Grabwell-windows-x64.zip` from the
-[latest release](../../releases/latest), unzip it anywhere and run `grabwell.exe`.
+Windows 10/11 (x64): get `Reelstow-windows-x64.zip` from the
+[latest release](../../releases/latest), unzip it anywhere and run `reelstow.exe`.
 
 ## Architecture
 
@@ -25,13 +44,16 @@ Flutter (lib/)                         Rust (rust/src/)
   src/ui/*                               engine/
                                            tools.rs     download + SHA-256 verify yt-dlp, ffmpeg, deno
                                            ytdlp.rs     analyse URLs (-J), build download args, parse progress
-                                           manager.rs   queue: N parallel jobs, cancel/retry, events
+                                           manager.rs   queue: N parallel jobs, pause/resume/cancel/retry, events
                                            store.rs     SQLite history + settings
                                            paths.rs     data dirs, hidden child processes, kill tree
 ```
 
-- Data and tools live in `%LOCALAPPDATA%\Grabwell\` (`bin\`, `grabwell.db`).
-- Downloads go to `Downloads\Grabwell` by default (changeable in Settings).
+- Data and tools live in `%LOCALAPPDATA%\Reelstow\` (`bin\`, `reelstow.db`). Set `REELSTOW_HOME`
+  to keep them in another folder (portable use, tests).
+- Earlier versions were called Grabwell; their data, history and `Downloads\Grabwell` folder
+  move over on first start.
+- Downloads go to `Downloads\Reelstow` by default (changeable in Settings).
 - On first launch the app fetches the latest yt-dlp, ffmpeg (yt-dlp's FFmpeg build) and
   Deno from their GitHub releases and checks each against the published SHA-256.
 
@@ -65,14 +87,17 @@ flutter build windows --release             # build\windows\x64\runner\Release\
 
 Rust unit tests: `cd rust; cargo test`.
 
+Install the build on this PC with Desktop and Start menu shortcuts:
+`powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1`.
+
 ## Roadmap ideas
 
-Clipboard watcher, tray icon, drag-and-drop, subtitles, trimming (section downloads),
-built-in player (media_kit), channel subscriptions, in-app browser media detection.
+Tray icon, drag-and-drop, built-in player (media_kit), channel subscriptions,
+scheduled downloads, in-app browser media detection.
 
 ## License
 
-Grabwell is free software under the [GNU General Public License v3.0](LICENSE).
+Reelstow is free software under the [GNU General Public License v3.0](LICENSE).
 
 It downloads and runs these separate programs, which keep their own licenses:
 [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense),
@@ -82,4 +107,4 @@ It downloads and runs these separate programs, which keep their own licenses:
 ## Legal
 
 Users are responsible for complying with the terms of the sites they download from and
-with copyright law. Grabwell does not circumvent DRM.
+with copyright law. Reelstow does not circumvent DRM.

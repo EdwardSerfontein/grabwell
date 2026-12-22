@@ -7,17 +7,62 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `as_str`, `is_active`, `parse`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `as_str`, `is_active`, `is_finished`, `parse`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppSettings {
   final String outputDir;
   final int maxConcurrent;
 
-  const AppSettings({required this.outputDir, required this.maxConcurrent});
+  /// Download speed cap per download in KB/s (0 = unlimited).
+  final int speedLimitKbps;
+
+  /// Browser to borrow sign-in cookies from ("" = none): firefox, chrome, edge, brave...
+  final String cookiesBrowser;
+
+  /// Default subtitle language for new downloads ("" = none).
+  final String subtitleLang;
+
+  /// Default for "Skip sponsor segments".
+  final bool removeSponsors;
+
+  /// Show a Windows notification when a download finishes.
+  final bool notifyOnFinish;
+
+  /// Offer to analyze links found on the clipboard.
+  final bool watchClipboard;
+
+  /// Keep yt-dlp up to date automatically.
+  final bool autoUpdateTools;
+
+  /// Last quality the user picked, preselected next time.
+  final String lastPresetKey;
+
+  const AppSettings({
+    required this.outputDir,
+    required this.maxConcurrent,
+    required this.speedLimitKbps,
+    required this.cookiesBrowser,
+    required this.subtitleLang,
+    required this.removeSponsors,
+    required this.notifyOnFinish,
+    required this.watchClipboard,
+    required this.autoUpdateTools,
+    required this.lastPresetKey,
+  });
 
   @override
-  int get hashCode => outputDir.hashCode ^ maxConcurrent.hashCode;
+  int get hashCode =>
+      outputDir.hashCode ^
+      maxConcurrent.hashCode ^
+      speedLimitKbps.hashCode ^
+      cookiesBrowser.hashCode ^
+      subtitleLang.hashCode ^
+      removeSponsors.hashCode ^
+      notifyOnFinish.hashCode ^
+      watchClipboard.hashCode ^
+      autoUpdateTools.hashCode ^
+      lastPresetKey.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -25,7 +70,15 @@ class AppSettings {
       other is AppSettings &&
           runtimeType == other.runtimeType &&
           outputDir == other.outputDir &&
-          maxConcurrent == other.maxConcurrent;
+          maxConcurrent == other.maxConcurrent &&
+          speedLimitKbps == other.speedLimitKbps &&
+          cookiesBrowser == other.cookiesBrowser &&
+          subtitleLang == other.subtitleLang &&
+          removeSponsors == other.removeSponsors &&
+          notifyOnFinish == other.notifyOnFinish &&
+          watchClipboard == other.watchClipboard &&
+          autoUpdateTools == other.autoUpdateTools &&
+          lastPresetKey == other.lastPresetKey;
 }
 
 class DownloadItem {
@@ -37,6 +90,7 @@ class DownloadItem {
   final String presetLabel;
   final String outputDir;
   final bool isPlaylist;
+  final DownloadOptions options;
   final String? filePath;
   final DownloadStatus status;
 
@@ -51,6 +105,7 @@ class DownloadItem {
   final String stage;
   final String? error;
   final PlatformInt64 createdAt;
+  final PlatformInt64? finishedAt;
 
   /// True when the item was removed from the list (sent once so the UI can drop it).
   final bool removed;
@@ -64,6 +119,7 @@ class DownloadItem {
     required this.presetLabel,
     required this.outputDir,
     required this.isPlaylist,
+    required this.options,
     this.filePath,
     required this.status,
     required this.progress,
@@ -74,6 +130,7 @@ class DownloadItem {
     required this.stage,
     this.error,
     required this.createdAt,
+    this.finishedAt,
     required this.removed,
   });
 
@@ -87,6 +144,7 @@ class DownloadItem {
       presetLabel.hashCode ^
       outputDir.hashCode ^
       isPlaylist.hashCode ^
+      options.hashCode ^
       filePath.hashCode ^
       status.hashCode ^
       progress.hashCode ^
@@ -97,6 +155,7 @@ class DownloadItem {
       stage.hashCode ^
       error.hashCode ^
       createdAt.hashCode ^
+      finishedAt.hashCode ^
       removed.hashCode;
 
   @override
@@ -112,6 +171,7 @@ class DownloadItem {
           presetLabel == other.presetLabel &&
           outputDir == other.outputDir &&
           isPlaylist == other.isPlaylist &&
+          options == other.options &&
           filePath == other.filePath &&
           status == other.status &&
           progress == other.progress &&
@@ -122,7 +182,54 @@ class DownloadItem {
           stage == other.stage &&
           error == other.error &&
           createdAt == other.createdAt &&
+          finishedAt == other.finishedAt &&
           removed == other.removed;
+}
+
+/// Extra choices for one download.
+class DownloadOptions {
+  /// Subtitle language to embed ("" = none).
+  final String subtitleLang;
+
+  /// Only download this part of the video, in seconds.
+  final double? sectionStart;
+  final double? sectionEnd;
+
+  /// Cut sponsor, self-promotion and "like and subscribe" segments (YouTube).
+  final bool removeSponsors;
+
+  /// Playlist positions to download, e.g. "1,3,5-9" ("" = all).
+  final String playlistItems;
+
+  const DownloadOptions({
+    required this.subtitleLang,
+    this.sectionStart,
+    this.sectionEnd,
+    required this.removeSponsors,
+    required this.playlistItems,
+  });
+
+  static Future<DownloadOptions> default_() =>
+      RustLib.instance.api.crateApiTypesDownloadOptionsDefault();
+
+  @override
+  int get hashCode =>
+      subtitleLang.hashCode ^
+      sectionStart.hashCode ^
+      sectionEnd.hashCode ^
+      removeSponsors.hashCode ^
+      playlistItems.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DownloadOptions &&
+          runtimeType == other.runtimeType &&
+          subtitleLang == other.subtitleLang &&
+          sectionStart == other.sectionStart &&
+          sectionEnd == other.sectionEnd &&
+          removeSponsors == other.removeSponsors &&
+          playlistItems == other.playlistItems;
 }
 
 class DownloadRequest {
@@ -133,6 +240,7 @@ class DownloadRequest {
   final String presetLabel;
   final String outputDir;
   final bool isPlaylist;
+  final DownloadOptions options;
 
   const DownloadRequest({
     required this.url,
@@ -142,6 +250,7 @@ class DownloadRequest {
     required this.presetLabel,
     required this.outputDir,
     required this.isPlaylist,
+    required this.options,
   });
 
   @override
@@ -152,7 +261,8 @@ class DownloadRequest {
       presetKey.hashCode ^
       presetLabel.hashCode ^
       outputDir.hashCode ^
-      isPlaylist.hashCode;
+      isPlaylist.hashCode ^
+      options.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -165,13 +275,15 @@ class DownloadRequest {
           presetKey == other.presetKey &&
           presetLabel == other.presetLabel &&
           outputDir == other.outputDir &&
-          isPlaylist == other.isPlaylist;
+          isPlaylist == other.isPlaylist &&
+          options == other.options;
 }
 
 enum DownloadStatus {
   queued,
   downloading,
   processing,
+  paused,
   completed,
   failed,
   cancelled,
@@ -187,8 +299,13 @@ class MediaInfo {
   final String? thumbnail;
   final String extractor;
   final bool isPlaylist;
+  final bool isLive;
   final int entryCount;
+  final List<PlaylistEntry> entries;
   final List<QualityPreset> presets;
+
+  /// Subtitle languages the video offers (language codes, own captions first).
+  final List<String> subtitleLangs;
 
   const MediaInfo({
     required this.url,
@@ -199,8 +316,11 @@ class MediaInfo {
     this.thumbnail,
     required this.extractor,
     required this.isPlaylist,
+    required this.isLive,
     required this.entryCount,
+    required this.entries,
     required this.presets,
+    required this.subtitleLangs,
   });
 
   @override
@@ -213,8 +333,11 @@ class MediaInfo {
       thumbnail.hashCode ^
       extractor.hashCode ^
       isPlaylist.hashCode ^
+      isLive.hashCode ^
       entryCount.hashCode ^
-      presets.hashCode;
+      entries.hashCode ^
+      presets.hashCode ^
+      subtitleLangs.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -229,8 +352,48 @@ class MediaInfo {
           thumbnail == other.thumbnail &&
           extractor == other.extractor &&
           isPlaylist == other.isPlaylist &&
+          isLive == other.isLive &&
           entryCount == other.entryCount &&
-          presets == other.presets;
+          entries == other.entries &&
+          presets == other.presets &&
+          subtitleLangs == other.subtitleLangs;
+}
+
+/// One video of a playlist or channel, as listed before downloading.
+class PlaylistEntry {
+  /// 1-based position in the playlist.
+  final int index;
+  final String title;
+  final String url;
+  final double? durationSecs;
+  final String? uploader;
+
+  const PlaylistEntry({
+    required this.index,
+    required this.title,
+    required this.url,
+    this.durationSecs,
+    this.uploader,
+  });
+
+  @override
+  int get hashCode =>
+      index.hashCode ^
+      title.hashCode ^
+      url.hashCode ^
+      durationSecs.hashCode ^
+      uploader.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlaylistEntry &&
+          runtimeType == other.runtimeType &&
+          index == other.index &&
+          title == other.title &&
+          url == other.url &&
+          durationSecs == other.durationSecs &&
+          uploader == other.uploader;
 }
 
 enum PresetKind { video, audio }
@@ -273,10 +436,50 @@ class QualityPreset {
           approxBytes == other.approxBytes;
 }
 
+/// A YouTube search hit.
+class SearchResult {
+  final String url;
+  final String title;
+  final String? uploader;
+  final double? durationSecs;
+  final PlatformInt64? viewCount;
+  final String? thumbnail;
+
+  const SearchResult({
+    required this.url,
+    required this.title,
+    this.uploader,
+    this.durationSecs,
+    this.viewCount,
+    this.thumbnail,
+  });
+
+  @override
+  int get hashCode =>
+      url.hashCode ^
+      title.hashCode ^
+      uploader.hashCode ^
+      durationSecs.hashCode ^
+      viewCount.hashCode ^
+      thumbnail.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SearchResult &&
+          runtimeType == other.runtimeType &&
+          url == other.url &&
+          title == other.title &&
+          uploader == other.uploader &&
+          durationSecs == other.durationSecs &&
+          viewCount == other.viewCount &&
+          thumbnail == other.thumbnail;
+}
+
 class ToolProgress {
   final String tool;
 
-  /// "download", "verify", "extract", "done", "error", "all_done"
+  /// "check", "download", "verify", "extract", "done", "error", "all_done"
   final String stage;
   final PlatformInt64 downloaded;
   final PlatformInt64 total;

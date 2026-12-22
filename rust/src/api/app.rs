@@ -45,7 +45,39 @@ pub fn install_tools(force: bool, sink: StreamSink<ToolProgress>) {
 // ---------------------------------------------------------------- analysis
 
 pub fn analyze_url(url: String, allow_playlist: bool) -> Result<MediaInfo> {
-    ytdlp::analyze(url.trim(), allow_playlist)
+    let settings = manager::get()?.settings();
+    ytdlp::analyze(url.trim(), allow_playlist, &settings)
+}
+
+/// Search YouTube for videos.
+pub fn search_videos(query: String, limit: u32) -> Result<Vec<SearchResult>> {
+    let settings = manager::get()?.settings();
+    ytdlp::search(&query, limit, &settings)
+}
+
+/// Update yt-dlp in the background if a newer release is out (checked at most twice a day).
+/// Sites change often; an old yt-dlp is the most common reason downloads break.
+pub fn auto_update_tools(sink: StreamSink<ToolProgress>) {
+    std::thread::spawn(move || {
+        if !tools::all_installed() {
+            return;
+        }
+        let result = tools::auto_update(12, &|p| {
+            let _ = sink.add(p);
+        });
+        if let Err(e) = result {
+            let _ = sink.add(ToolProgress {
+                tool: "yt-dlp".into(),
+                stage: "error".into(),
+                downloaded: 0,
+                total: 0,
+                message: Some(format!("{e:#}")),
+            });
+        }
+        if let Ok(m) = manager::get() {
+            m.wake();
+        }
+    });
 }
 
 // ---------------------------------------------------------------- downloads
@@ -68,6 +100,26 @@ pub fn enqueue_download(req: DownloadRequest) -> Result<i64> {
 
 pub fn cancel_download(id: i64) -> Result<()> {
     manager::get()?.cancel(id);
+    Ok(())
+}
+
+pub fn pause_download(id: i64) -> Result<()> {
+    manager::get()?.pause(id);
+    Ok(())
+}
+
+pub fn resume_download(id: i64) -> Result<()> {
+    manager::get()?.resume(id);
+    Ok(())
+}
+
+pub fn pause_all() -> Result<()> {
+    manager::get()?.pause_all();
+    Ok(())
+}
+
+pub fn resume_all() -> Result<()> {
+    manager::get()?.resume_all();
     Ok(())
 }
 
@@ -104,6 +156,11 @@ pub fn pick_folder(initial: Option<String>) -> Option<String> {
         dialog = dialog.set_directory(dir);
     }
     dialog.pick_folder().map(|p| p.to_string_lossy().to_string())
+}
+
+/// Whether a downloaded file or folder is still on disk.
+pub fn path_exists(path: String) -> bool {
+    std::path::Path::new(&path).exists()
 }
 
 /// Open a file with its default app, or a folder in the file manager.

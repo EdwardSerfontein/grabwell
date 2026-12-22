@@ -31,6 +31,17 @@ Future<MediaInfo> analyzeUrl({
   allowPlaylist: allowPlaylist,
 );
 
+/// Search YouTube for videos.
+Future<List<SearchResult>> searchVideos({
+  required String query,
+  required int limit,
+}) => RustLib.instance.api.crateApiAppSearchVideos(query: query, limit: limit);
+
+/// Update yt-dlp in the background if a newer release is out (checked at most twice a day).
+/// Sites change often; an old yt-dlp is the most common reason downloads break.
+Stream<ToolProgress> autoUpdateTools() =>
+    RustLib.instance.api.crateApiAppAutoUpdateTools();
+
 /// Stream of item updates (whole item each time). Subscribe once.
 Stream<DownloadItem> watchDownloads() =>
     RustLib.instance.api.crateApiAppWatchDownloads();
@@ -43,6 +54,16 @@ Future<PlatformInt64> enqueueDownload({required DownloadRequest req}) =>
 
 Future<void> cancelDownload({required PlatformInt64 id}) =>
     RustLib.instance.api.crateApiAppCancelDownload(id: id);
+
+Future<void> pauseDownload({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiAppPauseDownload(id: id);
+
+Future<void> resumeDownload({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiAppResumeDownload(id: id);
+
+Future<void> pauseAll() => RustLib.instance.api.crateApiAppPauseAll();
+
+Future<void> resumeAll() => RustLib.instance.api.crateApiAppResumeAll();
 
 Future<void> retryDownload({required PlatformInt64 id}) =>
     RustLib.instance.api.crateApiAppRetryDownload(id: id);
@@ -65,6 +86,10 @@ Future<void> saveSettings({required AppSettings settings}) =>
 
 Future<String?> pickFolder({String? initial}) =>
     RustLib.instance.api.crateApiAppPickFolder(initial: initial);
+
+/// Whether a downloaded file or folder is still on disk.
+Future<bool> pathExists({required String path}) =>
+    RustLib.instance.api.crateApiAppPathExists(path: path);
 
 /// Open a file with its default app, or a folder in the file manager.
 Future<void> openPath({required String path}) =>

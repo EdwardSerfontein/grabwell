@@ -1,10 +1,13 @@
 //! Plain data types shared with Dart (generated into Dart classes by flutter_rust_bridge).
 
+use serde::{Deserialize, Serialize};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DownloadStatus {
     Queued,
     Downloading,
     Processing,
+    Paused,
     Completed,
     Failed,
     Cancelled,
@@ -16,6 +19,7 @@ impl DownloadStatus {
             DownloadStatus::Queued => "queued",
             DownloadStatus::Downloading => "downloading",
             DownloadStatus::Processing => "processing",
+            DownloadStatus::Paused => "paused",
             DownloadStatus::Completed => "completed",
             DownloadStatus::Failed => "failed",
             DownloadStatus::Cancelled => "cancelled",
@@ -26,6 +30,7 @@ impl DownloadStatus {
         match s {
             "downloading" => DownloadStatus::Downloading,
             "processing" => DownloadStatus::Processing,
+            "paused" => DownloadStatus::Paused,
             "completed" => DownloadStatus::Completed,
             "failed" => DownloadStatus::Failed,
             "cancelled" => DownloadStatus::Cancelled,
@@ -33,10 +38,19 @@ impl DownloadStatus {
         }
     }
 
+    /// Waiting for or using a download slot.
     pub(crate) fn is_active(&self) -> bool {
         matches!(
             self,
             DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::Processing
+        )
+    }
+
+    /// Done one way or another (what "Clear finished" removes).
+    pub(crate) fn is_finished(&self) -> bool {
+        matches!(
+            self,
+            DownloadStatus::Completed | DownloadStatus::Failed | DownloadStatus::Cancelled
         )
     }
 }
@@ -58,6 +72,17 @@ pub struct QualityPreset {
     pub approx_bytes: Option<i64>,
 }
 
+/// One video of a playlist or channel, as listed before downloading.
+#[derive(Debug, Clone)]
+pub struct PlaylistEntry {
+    /// 1-based position in the playlist.
+    pub index: u32,
+    pub title: String,
+    pub url: String,
+    pub duration_secs: Option<f64>,
+    pub uploader: Option<String>,
+}
+
 /// Result of analysing a URL with yt-dlp.
 #[derive(Debug, Clone)]
 pub struct MediaInfo {
@@ -69,8 +94,42 @@ pub struct MediaInfo {
     pub thumbnail: Option<String>,
     pub extractor: String,
     pub is_playlist: bool,
+    pub is_live: bool,
     pub entry_count: u32,
+    pub entries: Vec<PlaylistEntry>,
     pub presets: Vec<QualityPreset>,
+    /// Subtitle languages the video offers (language codes, own captions first).
+    pub subtitle_langs: Vec<String>,
+}
+
+/// A YouTube search hit.
+#[derive(Debug, Clone)]
+pub struct SearchResult {
+    pub url: String,
+    pub title: String,
+    pub uploader: Option<String>,
+    pub duration_secs: Option<f64>,
+    pub view_count: Option<i64>,
+    pub thumbnail: Option<String>,
+}
+
+/// Extra choices for one download.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DownloadOptions {
+    /// Subtitle language to embed ("" = none).
+    #[serde(default)]
+    pub subtitle_lang: String,
+    /// Only download this part of the video, in seconds.
+    #[serde(default)]
+    pub section_start: Option<f64>,
+    #[serde(default)]
+    pub section_end: Option<f64>,
+    /// Cut sponsor, self-promotion and "like and subscribe" segments (YouTube).
+    #[serde(default)]
+    pub remove_sponsors: bool,
+    /// Playlist positions to download, e.g. "1,3,5-9" ("" = all).
+    #[serde(default)]
+    pub playlist_items: String,
 }
 
 #[derive(Debug, Clone)]
@@ -82,6 +141,7 @@ pub struct DownloadRequest {
     pub preset_label: String,
     pub output_dir: String,
     pub is_playlist: bool,
+    pub options: DownloadOptions,
 }
 
 #[derive(Debug, Clone)]
@@ -94,6 +154,7 @@ pub struct DownloadItem {
     pub preset_label: String,
     pub output_dir: String,
     pub is_playlist: bool,
+    pub options: DownloadOptions,
     pub file_path: Option<String>,
     pub status: DownloadStatus,
     /// 0.0 – 1.0 for the current part.
@@ -106,6 +167,7 @@ pub struct DownloadItem {
     pub stage: String,
     pub error: Option<String>,
     pub created_at: i64,
+    pub finished_at: Option<i64>,
     /// True when the item was removed from the list (sent once so the UI can drop it).
     pub removed: bool,
 }
@@ -121,7 +183,7 @@ pub struct ToolStatus {
 #[derive(Debug, Clone)]
 pub struct ToolProgress {
     pub tool: String,
-    /// "download", "verify", "extract", "done", "error", "all_done"
+    /// "check", "download", "verify", "extract", "done", "error", "all_done"
     pub stage: String,
     pub downloaded: i64,
     pub total: i64,
@@ -132,4 +194,20 @@ pub struct ToolProgress {
 pub struct AppSettings {
     pub output_dir: String,
     pub max_concurrent: u32,
+    /// Download speed cap per download in KB/s (0 = unlimited).
+    pub speed_limit_kbps: u32,
+    /// Browser to borrow sign-in cookies from ("" = none): firefox, chrome, edge, brave...
+    pub cookies_browser: String,
+    /// Default subtitle language for new downloads ("" = none).
+    pub subtitle_lang: String,
+    /// Default for "Skip sponsor segments".
+    pub remove_sponsors: bool,
+    /// Show a Windows notification when a download finishes.
+    pub notify_on_finish: bool,
+    /// Offer to analyze links found on the clipboard.
+    pub watch_clipboard: bool,
+    /// Keep yt-dlp up to date automatically.
+    pub auto_update_tools: bool,
+    /// Last quality the user picked, preselected next time.
+    pub last_preset_key: String,
 }
