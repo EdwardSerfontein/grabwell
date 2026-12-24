@@ -119,6 +119,7 @@ class _AnalysisCardState extends State<AnalysisCard> {
         sectionEnd: end,
         removeSponsors: _sponsors && _isYouTube,
         playlistItems: info.isPlaylist ? _playlistItems() : '',
+        episodeId: 0,
       ),
     );
     widget.onDownloaded();

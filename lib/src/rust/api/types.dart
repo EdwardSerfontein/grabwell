@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `as_str`, `is_active`, `is_finished`, `parse`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppSettings {
   final String outputDir;
@@ -38,6 +38,9 @@ class AppSettings {
   /// Last quality the user picked, preselected next time.
   final String lastPresetKey;
 
+  /// How often to look for new podcast episodes, in hours (0 = only when asked).
+  final int podcastCheckHours;
+
   const AppSettings({
     required this.outputDir,
     required this.maxConcurrent,
@@ -49,6 +52,7 @@ class AppSettings {
     required this.watchClipboard,
     required this.autoUpdateTools,
     required this.lastPresetKey,
+    required this.podcastCheckHours,
   });
 
   @override
@@ -62,7 +66,8 @@ class AppSettings {
       notifyOnFinish.hashCode ^
       watchClipboard.hashCode ^
       autoUpdateTools.hashCode ^
-      lastPresetKey.hashCode;
+      lastPresetKey.hashCode ^
+      podcastCheckHours.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -78,7 +83,8 @@ class AppSettings {
           notifyOnFinish == other.notifyOnFinish &&
           watchClipboard == other.watchClipboard &&
           autoUpdateTools == other.autoUpdateTools &&
-          lastPresetKey == other.lastPresetKey;
+          lastPresetKey == other.lastPresetKey &&
+          podcastCheckHours == other.podcastCheckHours;
 }
 
 class DownloadItem {
@@ -201,12 +207,16 @@ class DownloadOptions {
   /// Playlist positions to download, e.g. "1,3,5-9" ("" = all).
   final String playlistItems;
 
+  /// The podcast episode this download saves (0 = none).
+  final PlatformInt64 episodeId;
+
   const DownloadOptions({
     required this.subtitleLang,
     this.sectionStart,
     this.sectionEnd,
     required this.removeSponsors,
     required this.playlistItems,
+    required this.episodeId,
   });
 
   static Future<DownloadOptions> default_() =>
@@ -218,7 +228,8 @@ class DownloadOptions {
       sectionStart.hashCode ^
       sectionEnd.hashCode ^
       removeSponsors.hashCode ^
-      playlistItems.hashCode;
+      playlistItems.hashCode ^
+      episodeId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -229,7 +240,8 @@ class DownloadOptions {
           sectionStart == other.sectionStart &&
           sectionEnd == other.sectionEnd &&
           removeSponsors == other.removeSponsors &&
-          playlistItems == other.playlistItems;
+          playlistItems == other.playlistItems &&
+          episodeId == other.episodeId;
 }
 
 class DownloadRequest {
@@ -287,6 +299,42 @@ enum DownloadStatus {
   completed,
   failed,
   cancelled,
+}
+
+/// A search hit in the episodes' titles, notes or transcripts.
+class EpisodeHit {
+  final PodcastEpisode episode;
+
+  /// Matching words wrapped in [ and ].
+  final String snippet;
+
+  /// Where in the episode the words are said (transcript hits).
+  final PlatformInt64? atMs;
+
+  const EpisodeHit({required this.episode, required this.snippet, this.atMs});
+
+  @override
+  int get hashCode => episode.hashCode ^ snippet.hashCode ^ atMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EpisodeHit &&
+          runtimeType == other.runtimeType &&
+          episode == other.episode &&
+          snippet == other.snippet &&
+          atMs == other.atMs;
+}
+
+enum EpisodeView {
+  /// The newest episodes of every show.
+  latest,
+
+  /// Published since you subscribed and not played yet.
+  new_,
+
+  /// Episodes saved on this computer.
+  downloaded,
 }
 
 /// Result of analysing a URL with yt-dlp.
@@ -359,6 +407,30 @@ class MediaInfo {
           subtitleLangs == other.subtitleLangs;
 }
 
+class OpmlImport {
+  final PlatformInt64 found;
+  final PlatformInt64 added;
+  final List<String> failed;
+
+  const OpmlImport({
+    required this.found,
+    required this.added,
+    required this.failed,
+  });
+
+  @override
+  int get hashCode => found.hashCode ^ added.hashCode ^ failed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OpmlImport &&
+          runtimeType == other.runtimeType &&
+          found == other.found &&
+          added == other.added &&
+          failed == other.failed;
+}
+
 /// One video of a playlist or channel, as listed before downloading.
 class PlaylistEntry {
   /// 1-based position in the playlist.
@@ -394,6 +466,280 @@ class PlaylistEntry {
           url == other.url &&
           durationSecs == other.durationSecs &&
           uploader == other.uploader;
+}
+
+class PodcastEpisode {
+  final PlatformInt64 id;
+  final PlatformInt64 showId;
+  final String showTitle;
+  final String title;
+
+  /// Show notes as plain text.
+  final String description;
+  final PlatformInt64 published;
+  final PlatformInt64 durationSecs;
+  final String url;
+  final PlatformInt64 size;
+  final String imageUrl;
+  final String link;
+  final PlatformInt64 season;
+  final PlatformInt64 number;
+
+  /// The download in the Downloads list, once one was started.
+  final PlatformInt64? downloadId;
+
+  /// The saved file, when it is still there.
+  final String? filePath;
+  final bool played;
+
+  /// Published after you subscribed and not played yet.
+  final bool isNew;
+  final TranscriptState transcript;
+  final double transcriptProgress;
+  final String? transcriptError;
+
+  const PodcastEpisode({
+    required this.id,
+    required this.showId,
+    required this.showTitle,
+    required this.title,
+    required this.description,
+    required this.published,
+    required this.durationSecs,
+    required this.url,
+    required this.size,
+    required this.imageUrl,
+    required this.link,
+    required this.season,
+    required this.number,
+    this.downloadId,
+    this.filePath,
+    required this.played,
+    required this.isNew,
+    required this.transcript,
+    required this.transcriptProgress,
+    this.transcriptError,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      showId.hashCode ^
+      showTitle.hashCode ^
+      title.hashCode ^
+      description.hashCode ^
+      published.hashCode ^
+      durationSecs.hashCode ^
+      url.hashCode ^
+      size.hashCode ^
+      imageUrl.hashCode ^
+      link.hashCode ^
+      season.hashCode ^
+      number.hashCode ^
+      downloadId.hashCode ^
+      filePath.hashCode ^
+      played.hashCode ^
+      isNew.hashCode ^
+      transcript.hashCode ^
+      transcriptProgress.hashCode ^
+      transcriptError.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PodcastEpisode &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          showId == other.showId &&
+          showTitle == other.showTitle &&
+          title == other.title &&
+          description == other.description &&
+          published == other.published &&
+          durationSecs == other.durationSecs &&
+          url == other.url &&
+          size == other.size &&
+          imageUrl == other.imageUrl &&
+          link == other.link &&
+          season == other.season &&
+          number == other.number &&
+          downloadId == other.downloadId &&
+          filePath == other.filePath &&
+          played == other.played &&
+          isNew == other.isNew &&
+          transcript == other.transcript &&
+          transcriptProgress == other.transcriptProgress &&
+          transcriptError == other.transcriptError;
+}
+
+/// Something changed in the podcasts (shows, episodes, a transcription's progress).
+class PodcastEvent {
+  /// "changed", "checking", "checked", "transcribing"
+  final String kind;
+  final PlatformInt64? showId;
+  final PlatformInt64? episodeId;
+  final double progress;
+  final String? message;
+
+  const PodcastEvent({
+    required this.kind,
+    this.showId,
+    this.episodeId,
+    required this.progress,
+    this.message,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      showId.hashCode ^
+      episodeId.hashCode ^
+      progress.hashCode ^
+      message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PodcastEvent &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          showId == other.showId &&
+          episodeId == other.episodeId &&
+          progress == other.progress &&
+          message == other.message;
+}
+
+/// A podcast found by a search, or read from an address, before subscribing.
+class PodcastFound {
+  final String title;
+  final String author;
+  final String feedUrl;
+  final String imageUrl;
+  final String genre;
+  final PlatformInt64 episodeCount;
+
+  /// Already subscribed: the show's id.
+  final PlatformInt64? subscribedId;
+
+  const PodcastFound({
+    required this.title,
+    required this.author,
+    required this.feedUrl,
+    required this.imageUrl,
+    required this.genre,
+    required this.episodeCount,
+    this.subscribedId,
+  });
+
+  @override
+  int get hashCode =>
+      title.hashCode ^
+      author.hashCode ^
+      feedUrl.hashCode ^
+      imageUrl.hashCode ^
+      genre.hashCode ^
+      episodeCount.hashCode ^
+      subscribedId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PodcastFound &&
+          runtimeType == other.runtimeType &&
+          title == other.title &&
+          author == other.author &&
+          feedUrl == other.feedUrl &&
+          imageUrl == other.imageUrl &&
+          genre == other.genre &&
+          episodeCount == other.episodeCount &&
+          subscribedId == other.subscribedId;
+}
+
+/// A subscribed podcast.
+class PodcastShow {
+  final PlatformInt64 id;
+  final String feedUrl;
+  final String title;
+  final String author;
+  final String description;
+  final String link;
+  final String imageUrl;
+
+  /// The show's artwork saved on this computer, when it could be fetched.
+  final String? imagePath;
+
+  /// Where its episodes are saved.
+  final String folder;
+  final bool autoDownload;
+  final bool transcribe;
+  final PlatformInt64 episodeCount;
+  final PlatformInt64 unplayed;
+  final PlatformInt64 downloaded;
+  final PlatformInt64 addedAt;
+  final PlatformInt64 lastChecked;
+  final String? lastError;
+
+  const PodcastShow({
+    required this.id,
+    required this.feedUrl,
+    required this.title,
+    required this.author,
+    required this.description,
+    required this.link,
+    required this.imageUrl,
+    this.imagePath,
+    required this.folder,
+    required this.autoDownload,
+    required this.transcribe,
+    required this.episodeCount,
+    required this.unplayed,
+    required this.downloaded,
+    required this.addedAt,
+    required this.lastChecked,
+    this.lastError,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      feedUrl.hashCode ^
+      title.hashCode ^
+      author.hashCode ^
+      description.hashCode ^
+      link.hashCode ^
+      imageUrl.hashCode ^
+      imagePath.hashCode ^
+      folder.hashCode ^
+      autoDownload.hashCode ^
+      transcribe.hashCode ^
+      episodeCount.hashCode ^
+      unplayed.hashCode ^
+      downloaded.hashCode ^
+      addedAt.hashCode ^
+      lastChecked.hashCode ^
+      lastError.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PodcastShow &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          feedUrl == other.feedUrl &&
+          title == other.title &&
+          author == other.author &&
+          description == other.description &&
+          link == other.link &&
+          imageUrl == other.imageUrl &&
+          imagePath == other.imagePath &&
+          folder == other.folder &&
+          autoDownload == other.autoDownload &&
+          transcribe == other.transcribe &&
+          episodeCount == other.episodeCount &&
+          unplayed == other.unplayed &&
+          downloaded == other.downloaded &&
+          addedAt == other.addedAt &&
+          lastChecked == other.lastChecked &&
+          lastError == other.lastError;
 }
 
 enum PresetKind { video, audio }
@@ -540,3 +886,56 @@ class ToolStatus {
           version == other.version &&
           path == other.path;
 }
+
+class TranscriberStatus {
+  final bool installed;
+
+  /// Download size in bytes of what installing needs.
+  final PlatformInt64 downloadBytes;
+  final PlatformInt64 waiting;
+
+  const TranscriberStatus({
+    required this.installed,
+    required this.downloadBytes,
+    required this.waiting,
+  });
+
+  @override
+  int get hashCode =>
+      installed.hashCode ^ downloadBytes.hashCode ^ waiting.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TranscriberStatus &&
+          runtimeType == other.runtimeType &&
+          installed == other.installed &&
+          downloadBytes == other.downloadBytes &&
+          waiting == other.waiting;
+}
+
+class TranscriptLine {
+  final PlatformInt64 startMs;
+  final PlatformInt64 endMs;
+  final String text;
+
+  const TranscriptLine({
+    required this.startMs,
+    required this.endMs,
+    required this.text,
+  });
+
+  @override
+  int get hashCode => startMs.hashCode ^ endMs.hashCode ^ text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TranscriptLine &&
+          runtimeType == other.runtimeType &&
+          startMs == other.startMs &&
+          endMs == other.endMs &&
+          text == other.text;
+}
+
+enum TranscriptState { none, waiting, working, done, failed }

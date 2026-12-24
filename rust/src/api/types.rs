@@ -130,6 +130,9 @@ pub struct DownloadOptions {
     /// Playlist positions to download, e.g. "1,3,5-9" ("" = all).
     #[serde(default)]
     pub playlist_items: String,
+    /// The podcast episode this download saves (0 = none).
+    #[serde(default)]
+    pub episode_id: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -210,4 +213,135 @@ pub struct AppSettings {
     pub auto_update_tools: bool,
     /// Last quality the user picked, preselected next time.
     pub last_preset_key: String,
+    /// How often to look for new podcast episodes, in hours (0 = only when asked).
+    pub podcast_check_hours: u32,
+}
+
+// ---------------------------------------------------------------- podcasts
+
+/// A podcast found by a search, or read from an address, before subscribing.
+#[derive(Debug, Clone)]
+pub struct PodcastFound {
+    pub title: String,
+    pub author: String,
+    pub feed_url: String,
+    pub image_url: String,
+    pub genre: String,
+    pub episode_count: i64,
+    /// Already subscribed: the show's id.
+    pub subscribed_id: Option<i64>,
+}
+
+/// A subscribed podcast.
+#[derive(Debug, Clone)]
+pub struct PodcastShow {
+    pub id: i64,
+    pub feed_url: String,
+    pub title: String,
+    pub author: String,
+    pub description: String,
+    pub link: String,
+    pub image_url: String,
+    /// The show's artwork saved on this computer, when it could be fetched.
+    pub image_path: Option<String>,
+    /// Where its episodes are saved.
+    pub folder: String,
+    pub auto_download: bool,
+    pub transcribe: bool,
+    pub episode_count: i64,
+    pub unplayed: i64,
+    pub downloaded: i64,
+    pub added_at: i64,
+    pub last_checked: i64,
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TranscriptState {
+    None,
+    Waiting,
+    Working,
+    Done,
+    Failed,
+}
+
+#[derive(Debug, Clone)]
+pub struct PodcastEpisode {
+    pub id: i64,
+    pub show_id: i64,
+    pub show_title: String,
+    pub title: String,
+    /// Show notes as plain text.
+    pub description: String,
+    pub published: i64,
+    pub duration_secs: i64,
+    pub url: String,
+    pub size: i64,
+    pub image_url: String,
+    pub link: String,
+    pub season: i64,
+    pub number: i64,
+    /// The download in the Downloads list, once one was started.
+    pub download_id: Option<i64>,
+    /// The saved file, when it is still there.
+    pub file_path: Option<String>,
+    pub played: bool,
+    /// Published after you subscribed and not played yet.
+    pub is_new: bool,
+    pub transcript: TranscriptState,
+    pub transcript_progress: f64,
+    pub transcript_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EpisodeView {
+    /// The newest episodes of every show.
+    Latest,
+    /// Published since you subscribed and not played yet.
+    New,
+    /// Episodes saved on this computer.
+    Downloaded,
+}
+
+/// A search hit in the episodes' titles, notes or transcripts.
+#[derive(Debug, Clone)]
+pub struct EpisodeHit {
+    pub episode: PodcastEpisode,
+    /// Matching words wrapped in [ and ].
+    pub snippet: String,
+    /// Where in the episode the words are said (transcript hits).
+    pub at_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TranscriptLine {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub text: String,
+}
+
+/// Something changed in the podcasts (shows, episodes, a transcription's progress).
+#[derive(Debug, Clone)]
+pub struct PodcastEvent {
+    /// "changed", "checking", "checked", "transcribing"
+    pub kind: String,
+    pub show_id: Option<i64>,
+    pub episode_id: Option<i64>,
+    pub progress: f64,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TranscriberStatus {
+    pub installed: bool,
+    /// Download size in bytes of what installing needs.
+    pub download_bytes: i64,
+    pub waiting: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct OpmlImport {
+    pub found: i64,
+    pub added: i64,
+    pub failed: Vec<String>,
 }

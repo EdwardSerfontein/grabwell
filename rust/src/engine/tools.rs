@@ -76,7 +76,7 @@ const TOOLS: &[ToolSpec] = &[
 #[cfg(not(windows))]
 const TOOLS: &[ToolSpec] = &[];
 
-fn client() -> Result<reqwest::blocking::Client> {
+pub(crate) fn client() -> Result<reqwest::blocking::Client> {
     Ok(reqwest::blocking::Client::builder()
         .user_agent(UA)
         .timeout(None)
@@ -269,7 +269,7 @@ fn fetch_checksum(client: &reqwest::blocking::Client, spec: &ToolSpec) -> Result
         .ok_or_else(|| anyhow!("no checksum for {} found", spec.checksum_name))
 }
 
-fn download_to(
+pub(crate) fn download_to(
     client: &reqwest::blocking::Client,
     url: &str,
     dest: &Path,
@@ -417,7 +417,7 @@ pub fn auto_update(min_hours: u64, report: &dyn Fn(ToolProgress)) -> Result<Opti
     Ok(Some(latest))
 }
 
-fn replace_file(from: &Path, to: &PathBuf) -> Result<()> {
+pub(crate) fn replace_file(from: &Path, to: &PathBuf) -> Result<()> {
     if to.exists() {
         std::fs::remove_file(to)
             .with_context(|| format!("replacing {} (is it in use?)", to.display()))?;

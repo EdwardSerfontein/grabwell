@@ -4,6 +4,14 @@ import '../app_state.dart';
 import '../format.dart';
 import '../rust/api/types.dart';
 
+const _podcastChecks = <(int, String)>[
+  (1, 'Every hour'),
+  (3, 'Every 3 hours'),
+  (6, 'Every 6 hours'),
+  (24, 'Once a day'),
+  (0, 'Only when I ask'),
+];
+
 const _speedLimits = <(int, String)>[
   (0, 'Unlimited'),
   (256, '256 KB/s'),
@@ -148,6 +156,26 @@ class SettingsDialog extends StatelessWidget {
                   toggle('Skip sponsor segments (YouTube)',
                       'Cuts sponsor messages and self-promotion marked by SponsorBlock users.',
                       s.removeSponsors, (v) => s.copyWith(removeSponsors: v)),
+                  heading('Podcasts'),
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text('Look for new episodes\n'
+                            'While Reelstow is open. New episodes download if the show is set to.'),
+                      ),
+                      DropdownButton<int>(
+                        value: _podcastChecks.any((e) => e.$1 == s.podcastCheckHours)
+                            ? s.podcastCheckHours
+                            : 3,
+                        items: [
+                          for (final (v, label) in _podcastChecks)
+                            DropdownMenuItem(value: v, child: Text(label)),
+                        ],
+                        onChanged: (v) =>
+                            state.saveSettings(s.copyWith(podcastCheckHours: v ?? 3)),
+                      ),
+                    ],
+                  ),
                   heading('Convenience'),
                   toggle('Offer copied links', 'Shows a bar to analyze a link you copy anywhere.',
                       s.watchClipboard, (v) => s.copyWith(watchClipboard: v)),

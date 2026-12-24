@@ -643,6 +643,7 @@ mod tests {
             watch_clipboard: true,
             auto_update_tools: true,
             last_preset_key: String::new(),
+            podcast_check_hours: 3,
         }
     }
 
@@ -683,7 +684,7 @@ mod tests {
             section_start: Some(30.0),
             section_end: Some(90.5),
             remove_sponsors: true,
-            playlist_items: String::new(),
+            ..Default::default()
         };
         let mut st = settings();
         st.speed_limit_kbps = 500;

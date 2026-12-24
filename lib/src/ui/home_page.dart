@@ -6,6 +6,8 @@ import '../format.dart';
 import '../rust/api/types.dart';
 import 'analysis_card.dart';
 import 'download_tile.dart';
+import 'podcasts/podcast_dialogs.dart';
+import 'podcasts/podcasts_page.dart';
 import 'search_results.dart';
 import 'settings_dialog.dart';
 
@@ -44,7 +46,8 @@ class _HomePageState extends State<HomePage> {
   String get _text => _input.text.trim();
   List<String> get _links => extractLinks(_text);
   bool get _isLink => _links.length == 1 && _text == _links.first;
-  bool get _hasPlaylist => _isLink && (_text.contains('list=') || _text.contains('/playlist'));
+  bool get _hasPlaylist =>
+      _isLink && (_text.contains('list=') || _text.contains('/playlist'));
 
   @override
   void initState() {
@@ -84,7 +87,10 @@ class _HomePageState extends State<HomePage> {
     if (text.isEmpty || _busy) return;
     state.dismissClipboardLink();
     if (!state.toolsReady) {
-      setState(() => _error = 'Still setting up the download tools. Try again in a moment.');
+      setState(
+        () => _error =
+            'Still setting up the download tools. Try again in a moment.',
+      );
       return;
     }
     final links = _links;
@@ -107,8 +113,10 @@ class _HomePageState extends State<HomePage> {
       _info = null;
     });
     try {
-      final allow = playlist ??
-          ((url.contains('list=') || url.contains('/playlist')) && _allowPlaylist);
+      final allow =
+          playlist ??
+          ((url.contains('list=') || url.contains('/playlist')) &&
+              _allowPlaylist);
       final info = await state.analyze(url, allowPlaylist: allow);
       setState(() {
         _info = info;
@@ -144,14 +152,16 @@ class _HomePageState extends State<HomePage> {
   Future<void> _batch(List<String> links) async {
     final preset = await showDialog<(String, String)>(
       context: context,
-      builder: (_) => _BatchDialog(links: links, lastKey: state.settings.lastPresetKey),
+      builder: (_) =>
+          _BatchDialog(links: links, lastKey: state.settings.lastPresetKey),
     );
     if (preset == null) return;
     await state.downloadLinks(links, preset.$1, preset.$2);
     _input.clear();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Added ${links.length} downloads')));
+        SnackBar(content: Text('Added ${links.length} downloads')),
+      );
     }
   }
 
@@ -161,10 +171,10 @@ class _HomePageState extends State<HomePage> {
       .trim();
 
   void _closePanels() => setState(() {
-        _info = null;
-        _results = null;
-        _error = null;
-      });
+    _info = null;
+    _results = null;
+    _error = null;
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -180,7 +190,36 @@ class _HomePageState extends State<HomePage> {
           final scheme = Theme.of(context).colorScheme;
           return Scaffold(
             appBar: AppBar(
-              title: const Text('Reelstow'),
+              title: Row(
+                children: [
+                  const Text('Reelstow'),
+                  const SizedBox(width: 24),
+                  SegmentedButton<AppSection>(
+                    showSelectedIcon: false,
+                    style: const ButtonStyle(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    segments: [
+                      const ButtonSegment(
+                        value: AppSection.downloads,
+                        icon: Icon(Icons.download_outlined),
+                        label: Text('Downloads'),
+                      ),
+                      ButtonSegment(
+                        value: AppSection.podcasts,
+                        icon: const Icon(Icons.podcasts),
+                        label: Text(
+                          state.podcasts.newCount > 0
+                              ? 'Podcasts (${state.podcasts.newCount})'
+                              : 'Podcasts',
+                        ),
+                      ),
+                    ],
+                    selected: {state.section},
+                    onSelectionChanged: (v) => state.setSection(v.first),
+                  ),
+                ],
+              ),
               actions: [
                 if (state.activeCount > 0)
                   TextButton.icon(
@@ -203,69 +242,22 @@ class _HomePageState extends State<HomePage> {
                   tooltip: 'Settings',
                   icon: const Icon(Icons.settings_outlined),
                   onPressed: () => showDialog(
-                      context: context, builder: (_) => SettingsDialog(state: state)),
+                    context: context,
+                    builder: (_) => SettingsDialog(state: state),
+                  ),
                 ),
                 const SizedBox(width: 8),
               ],
             ),
             body: Column(
               children: [
-                if (!state.toolsReady || state.installingTools) _toolsBanner(scheme),
+                if (!state.toolsReady || state.installingTools)
+                  _toolsBanner(scheme),
                 if (state.updateNote != null) _updateBanner(scheme),
-                if (state.clipboardLink != null && _info == null && !_busy)
-                  _clipboardBanner(scheme, state.clipboardLink!),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                  child: _inputBar(),
-                ),
-                if (_hasPlaylist)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: CheckboxListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      controlAffinity: ListTileControlAffinity.leading,
-                      value: _allowPlaylist,
-                      onChanged: (v) => setState(() => _allowPlaylist = v ?? true),
-                      title: const Text('Get the whole playlist, not just this video'),
-                    ),
-                  ),
-                if (_error != null) _errorCard(scheme),
-                if (_info != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                    child: AnalysisCard(
-                      key: ValueKey(_info!.url + _info!.id),
-                      info: _info!,
-                      state: state,
-                      onClose: _closePanels,
-                      onDownloaded: () {
-                        setState(() => _info = null);
-                        _input.clear();
-                        _inputFocus.requestFocus();
-                      },
-                    ),
-                  ),
-                if (_results != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                    child: SearchResults(
-                      query: _resultsFor,
-                      results: _results!,
-                      onClose: () => setState(() => _results = null),
-                      onChoose: (r) => _analyze(r.url, playlist: false),
-                      onQuick: (r, key, label) async {
-                        await state.downloadLinks([r.url], key, label);
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('Added "${r.title}"')));
-                        }
-                      },
-                    ),
-                  ),
-                _listHeader(scheme),
-                const Divider(height: 1),
-                Expanded(child: _downloadList()),
+                if (state.section == AppSection.podcasts)
+                  Expanded(child: PodcastsPage(app: state))
+                else
+                  ..._downloadsBody(scheme),
               ],
             ),
           );
@@ -274,13 +266,73 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  List<Widget> _downloadsBody(ColorScheme scheme) {
+    return [
+      if (state.clipboardLink != null && _info == null && !_busy)
+        _clipboardBanner(scheme, state.clipboardLink!),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+        child: _inputBar(),
+      ),
+      if (_hasPlaylist)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: CheckboxListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            value: _allowPlaylist,
+            onChanged: (v) => setState(() => _allowPlaylist = v ?? true),
+            title: const Text('Get the whole playlist, not just this video'),
+          ),
+        ),
+      if (_error != null) _errorCard(scheme),
+      if (_info != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: AnalysisCard(
+            key: ValueKey(_info!.url + _info!.id),
+            info: _info!,
+            state: state,
+            onClose: _closePanels,
+            onDownloaded: () {
+              setState(() => _info = null);
+              _input.clear();
+              _inputFocus.requestFocus();
+            },
+          ),
+        ),
+      if (_results != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: SearchResults(
+            query: _resultsFor,
+            results: _results!,
+            onClose: () => setState(() => _results = null),
+            onChoose: (r) => _analyze(r.url, playlist: false),
+            onQuick: (r, key, label) async {
+              await state.downloadLinks([r.url], key, label);
+              if (mounted) {
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(SnackBar(content: Text('Added "${r.title}"')));
+              }
+            },
+          ),
+        ),
+      _listHeader(scheme),
+      const Divider(height: 1),
+      Expanded(child: _downloadList()),
+    ];
+  }
+
   Widget _inputBar() {
     final links = _links;
     final (IconData icon, String label) = links.length > 1
         ? (Icons.playlist_add, 'Add ${links.length} links')
         : links.length == 1
-            ? (Icons.travel_explore, 'Analyze')
-            : (Icons.search, 'Search');
+        ? (Icons.travel_explore, 'Analyze')
+        : (Icons.search, 'Search');
     return Row(
       children: [
         Expanded(
@@ -294,7 +346,9 @@ class _HomePageState extends State<HomePage> {
             textInputAction: TextInputAction.go,
             decoration: InputDecoration(
               hintText: 'Paste a link (or several), or type to search YouTube',
-              prefixIcon: Icon(links.isEmpty && _text.isNotEmpty ? Icons.search : Icons.link),
+              prefixIcon: Icon(
+                links.isEmpty && _text.isNotEmpty ? Icons.search : Icons.link,
+              ),
               border: const OutlineInputBorder(),
               suffixIcon: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -325,9 +379,14 @@ class _HomePageState extends State<HomePage> {
             onPressed: _busy || _text.isEmpty ? null : _go,
             icon: _busy
                 ? const SizedBox(
-                    width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
                 : Icon(icon),
-            label: Text(_busy ? (links.isEmpty ? 'Searching…' : 'Reading…') : label),
+            label: Text(
+              _busy ? (links.isEmpty ? 'Searching…' : 'Reading…') : label,
+            ),
           ),
         ),
       ],
@@ -341,19 +400,25 @@ class _HomePageState extends State<HomePage> {
         color: scheme.errorContainer,
         child: ListTile(
           leading: Icon(Icons.error_outline, color: scheme.onErrorContainer),
-          title: SelectableText(_error!, style: TextStyle(color: scheme.onErrorContainer)),
+          title: SelectableText(
+            _error!,
+            style: TextStyle(color: scheme.onErrorContainer),
+          ),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (_error!.contains('Settings'))
                 TextButton(
                   onPressed: () => showDialog(
-                      context: context, builder: (_) => SettingsDialog(state: state)),
+                    context: context,
+                    builder: (_) => SettingsDialog(state: state),
+                  ),
                   child: const Text('Open Settings'),
                 ),
               IconButton(
-                  icon: const Icon(Icons.close),
-                  onPressed: () => setState(() => _error = null)),
+                icon: const Icon(Icons.close),
+                onPressed: () => setState(() => _error = null),
+              ),
             ],
           ),
         ),
@@ -368,14 +433,32 @@ class _HomePageState extends State<HomePage> {
         padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
         child: Row(
           children: [
-            Icon(Icons.content_paste, color: scheme.onPrimaryContainer, size: 20),
+            Icon(
+              Icons.content_paste,
+              color: scheme.onPrimaryContainer,
+              size: 20,
+            ),
             const SizedBox(width: 12),
             Expanded(
-              child: Text('Link copied: $link',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: scheme.onPrimaryContainer)),
+              child: Text(
+                'Link copied: $link',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: scheme.onPrimaryContainer),
+              ),
             ),
+            if (_looksLikePodcast(link))
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: TextButton(
+                  onPressed: () {
+                    state.dismissClipboardLink();
+                    state.setSection(AppSection.podcasts);
+                    showAddPodcastDialog(context, state.podcasts, initial: link);
+                  },
+                  child: const Text('Add as a podcast'),
+                ),
+              ),
             FilledButton.tonal(
               onPressed: () {
                 _input.text = link;
@@ -402,10 +485,15 @@ class _HomePageState extends State<HomePage> {
         child: Row(
           children: [
             const SizedBox(
-                width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
             const SizedBox(width: 12),
-            Text(state.updateNote!,
-                style: TextStyle(color: scheme.onSecondaryContainer)),
+            Text(
+              state.updateNote!,
+              style: TextStyle(color: scheme.onSecondaryContainer),
+            ),
           ],
         ),
       ),
@@ -441,12 +529,22 @@ class _HomePageState extends State<HomePage> {
           children: [
             Row(
               children: [
-                Icon(Icons.build_circle_outlined, color: scheme.onSecondaryContainer),
+                Icon(
+                  Icons.build_circle_outlined,
+                  color: scheme.onSecondaryContainer,
+                ),
                 const SizedBox(width: 12),
                 Expanded(
-                    child: Text(text, style: TextStyle(color: scheme.onSecondaryContainer))),
+                  child: Text(
+                    text,
+                    style: TextStyle(color: scheme.onSecondaryContainer),
+                  ),
+                ),
                 if (!state.installingTools)
-                  TextButton(onPressed: () => state.installTools(), child: const Text('Retry')),
+                  TextButton(
+                    onPressed: () => state.installTools(),
+                    child: const Text('Retry'),
+                  ),
               ],
             ),
             if (state.installingTools) ...[
@@ -521,10 +619,12 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
           const SizedBox(width: 8),
-          if (state.downloads.any((d) =>
-              d.status == DownloadStatus.completed ||
-              d.status == DownloadStatus.failed ||
-              d.status == DownloadStatus.cancelled))
+          if (state.downloads.any(
+            (d) =>
+                d.status == DownloadStatus.completed ||
+                d.status == DownloadStatus.failed ||
+                d.status == DownloadStatus.cancelled,
+          ))
             TextButton.icon(
               onPressed: state.clearFinished,
               icon: const Icon(Icons.clear_all),
@@ -543,16 +643,25 @@ class _HomePageState extends State<HomePage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(empty ? Icons.download_for_offline_outlined : Icons.filter_alt_off_outlined,
-                size: 64, color: Theme.of(context).colorScheme.outline),
+            Icon(
+              empty
+                  ? Icons.download_for_offline_outlined
+                  : Icons.filter_alt_off_outlined,
+              size: 64,
+              color: Theme.of(context).colorScheme.outline,
+            ),
             const SizedBox(height: 12),
-            Text(empty
-                ? 'Paste a link above, or type a few words to search YouTube.'
-                : 'Nothing here with this filter.'),
+            Text(
+              empty
+                  ? 'Paste a link above, or type a few words to search YouTube.'
+                  : 'Nothing here with this filter.',
+            ),
             if (empty) ...[
               const SizedBox(height: 6),
-              Text('Tip: copy a link anywhere and Reelstow offers to grab it.',
-                  style: Theme.of(context).textTheme.bodySmall),
+              Text(
+                'Tip: copy a link anywhere and Reelstow offers to grab it.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ],
           ],
         ),
@@ -586,7 +695,8 @@ class _BatchDialog extends StatefulWidget {
 
 class _BatchDialogState extends State<_BatchDialog> {
   late (String, String) _preset =
-      quickPresets.where((p) => p.$1 == widget.lastKey).firstOrNull ?? quickPresets.first;
+      quickPresets.where((p) => p.$1 == widget.lastKey).firstOrNull ??
+      quickPresets.first;
 
   @override
   Widget build(BuildContext context) {
@@ -606,10 +716,12 @@ class _BatchDialogState extends State<_BatchDialog> {
                   for (final l in widget.links)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Text(l,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall),
+                      child: Text(
+                        l,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
                     ),
                 ],
               ),
@@ -628,13 +740,18 @@ class _BatchDialogState extends State<_BatchDialog> {
               ],
             ),
             const SizedBox(height: 12),
-            Text('Each link downloads as a single video. Titles appear once they start.',
-                style: Theme.of(context).textTheme.bodySmall),
+            Text(
+              'Each link downloads as a single video. Titles appear once they start.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           ],
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
         FilledButton.icon(
           onPressed: () => Navigator.pop(context, _preset),
           icon: const Icon(Icons.download),
@@ -643,4 +760,15 @@ class _BatchDialogState extends State<_BatchDialog> {
       ],
     );
   }
+}
+
+/// Apple Podcasts pages and feed addresses can be subscribed to.
+bool _looksLikePodcast(String link) {
+  final l = link.toLowerCase();
+  return l.contains('podcasts.apple.com') ||
+      l.endsWith('.rss') ||
+      l.endsWith('.xml') ||
+      l.contains('/feed') ||
+      l.contains('/rss') ||
+      l.contains('feeds.');
 }

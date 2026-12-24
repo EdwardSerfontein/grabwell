@@ -98,3 +98,103 @@ Future<void> openPath({required String path}) =>
 /// Show a file selected in its folder.
 Future<void> revealPath({required String path}) =>
     RustLib.instance.api.crateApiAppRevealPath(path: path);
+
+/// Open the podcast library and start checking for new episodes. Call once at startup.
+Future<void> podcastsStart() => RustLib.instance.api.crateApiAppPodcastsStart();
+
+/// Stream of podcast changes (subscribe once).
+Stream<PodcastEvent> watchPodcasts() =>
+    RustLib.instance.api.crateApiAppWatchPodcasts();
+
+/// Search the podcast directory by name, or read the podcast at an address.
+Future<List<PodcastFound>> findPodcasts({required String query}) =>
+    RustLib.instance.api.crateApiAppFindPodcasts(query: query);
+
+Future<PodcastShow> subscribePodcast({required String feedUrl}) =>
+    RustLib.instance.api.crateApiAppSubscribePodcast(feedUrl: feedUrl);
+
+Future<void> unsubscribePodcast({
+  required PlatformInt64 showId,
+  required bool deleteFiles,
+}) => RustLib.instance.api.crateApiAppUnsubscribePodcast(
+  showId: showId,
+  deleteFiles: deleteFiles,
+);
+
+Future<List<PodcastShow>> podcastShows() =>
+    RustLib.instance.api.crateApiAppPodcastShows();
+
+/// Episodes of one show (or of all shows), newest first. `limit` 0 = all.
+Future<List<PodcastEpisode>> podcastEpisodes({
+  PlatformInt64? showId,
+  required EpisodeView view,
+  required int limit,
+}) => RustLib.instance.api.crateApiAppPodcastEpisodes(
+  showId: showId,
+  view: view,
+  limit: limit,
+);
+
+Future<PodcastEpisode> podcastEpisode({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiAppPodcastEpisode(id: id);
+
+Future<void> setPodcastOptions({
+  required PlatformInt64 showId,
+  required bool autoDownload,
+  required bool transcribe,
+}) => RustLib.instance.api.crateApiAppSetPodcastOptions(
+  showId: showId,
+  autoDownload: autoDownload,
+  transcribe: transcribe,
+);
+
+/// Look for new episodes now (one show, or all). Returns how many were found.
+Future<int> checkPodcasts({PlatformInt64? showId}) =>
+    RustLib.instance.api.crateApiAppCheckPodcasts(showId: showId);
+
+/// Queue an episode download; returns its id in the Downloads list.
+Future<PlatformInt64> downloadEpisode({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiAppDownloadEpisode(id: id);
+
+Future<void> setEpisodesPlayed({
+  required Int64List ids,
+  required bool played,
+}) =>
+    RustLib.instance.api.crateApiAppSetEpisodesPlayed(ids: ids, played: played);
+
+Future<void> setShowPlayed({required PlatformInt64 showId}) =>
+    RustLib.instance.api.crateApiAppSetShowPlayed(showId: showId);
+
+Future<void> deleteEpisodeFile({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiAppDeleteEpisodeFile(id: id);
+
+Future<List<EpisodeHit>> searchEpisodes({required String query}) =>
+    RustLib.instance.api.crateApiAppSearchEpisodes(query: query);
+
+Future<List<TranscriptLine>> episodeTranscript({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiAppEpisodeTranscript(id: id);
+
+Future<void> transcribeEpisode({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiAppTranscribeEpisode(id: id);
+
+Future<void> cancelTranscription({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiAppCancelTranscription(id: id);
+
+Future<TranscriberStatus> transcriberStatus() =>
+    RustLib.instance.api.crateApiAppTranscriberStatus();
+
+/// Download the transcriber (once), streaming progress.
+Stream<ToolProgress> installTranscriber() =>
+    RustLib.instance.api.crateApiAppInstallTranscriber();
+
+/// Ask for an OPML file and subscribe to its podcasts. None when no file was chosen.
+Future<OpmlImport?> importPodcasts() =>
+    RustLib.instance.api.crateApiAppImportPodcasts();
+
+/// Ask where to save the subscription list (OPML). Returns the file, None when cancelled.
+Future<String?> exportPodcasts() =>
+    RustLib.instance.api.crateApiAppExportPodcasts();
+
+/// Open a web address in the default browser.
+Future<void> openUrl({required String url}) =>
+    RustLib.instance.api.crateApiAppOpenUrl(url: url);

@@ -1,3 +1,3 @@
 pub mod api;
-mod engine;
+pub mod engine;
 mod frb_generated;

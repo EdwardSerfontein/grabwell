@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:local_notifier/local_notifier.dart';
 import 'package:windows_taskbar/windows_taskbar.dart';
 
+import 'podcast_state.dart';
 import 'rust/api/app.dart' as core;
 import 'rust/api/types.dart';
 
@@ -15,6 +16,9 @@ bool isActiveStatus(DownloadStatus s) =>
 
 /// Which downloads the list shows.
 enum DownloadFilter { all, active, completed, failed }
+
+/// The two halves of the app.
+enum AppSection { downloads, podcasts }
 
 extension AppSettingsCopy on AppSettings {
   AppSettings copyWith({
@@ -28,6 +32,7 @@ extension AppSettingsCopy on AppSettings {
     bool? watchClipboard,
     bool? autoUpdateTools,
     String? lastPresetKey,
+    int? podcastCheckHours,
   }) =>
       AppSettings(
         outputDir: outputDir ?? this.outputDir,
@@ -40,12 +45,15 @@ extension AppSettingsCopy on AppSettings {
         watchClipboard: watchClipboard ?? this.watchClipboard,
         autoUpdateTools: autoUpdateTools ?? this.autoUpdateTools,
         lastPresetKey: lastPresetKey ?? this.lastPresetKey,
+        podcastCheckHours: podcastCheckHours ?? this.podcastCheckHours,
       );
 }
 
 /// Holds everything the UI shows and talks to the Rust core.
 class AppState extends ChangeNotifier {
   final Map<int, DownloadItem> _downloads = {};
+  final PodcastState podcasts = PodcastState();
+  AppSection section = AppSection.downloads;
   List<ToolStatus> tools = [];
   bool toolsReady = false;
   bool installingTools = false;
@@ -129,8 +137,16 @@ class AppState extends ChangeNotifier {
     }
     _startClipboardWatch();
     _setupNotifier();
+    await podcasts.start();
     notifyListeners();
   }
+
+  void setSection(AppSection s) {
+    section = s;
+    notifyListeners();
+  }
+
+  DownloadItem? downloadById(int? id) => id == null ? null : _downloads[id];
 
   void _onItem(DownloadItem item) {
     final before = _downloads[item.id];
@@ -239,6 +255,7 @@ class AppState extends ChangeNotifier {
             subtitleLang: '',
             removeSponsors: settings.removeSponsors,
             playlistItems: '',
+            episodeId: 0,
           ),
         ),
       );
@@ -377,6 +394,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    podcasts.dispose();
     _downloadSub?.cancel();
     _toolSub?.cancel();
     _clipboardTimer?.cancel();

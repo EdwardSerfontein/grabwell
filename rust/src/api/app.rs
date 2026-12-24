@@ -3,7 +3,7 @@
 use anyhow::Result;
 
 use crate::api::types::*;
-use crate::engine::{manager, paths, tools, ytdlp};
+use crate::engine::{manager, paths, podcasts, tools, ytdlp};
 use crate::frb_generated::StreamSink;
 
 #[flutter_rust_bridge::frb(init)]
@@ -199,4 +199,134 @@ pub fn reveal_path(path: String) -> Result<()> {
             .unwrap_or(path);
         open_path(parent)
     }
+}
+
+// ---------------------------------------------------------------- podcasts
+
+/// Open the podcast library and start checking for new episodes. Call once at startup.
+pub fn podcasts_start() -> Result<()> {
+    podcasts::start()
+}
+
+/// Stream of podcast changes (subscribe once).
+pub fn watch_podcasts(sink: StreamSink<PodcastEvent>) -> Result<()> {
+    podcasts::get()?.set_emitter(Box::new(move |e| {
+        let _ = sink.add(e);
+    }));
+    Ok(())
+}
+
+/// Search the podcast directory by name, or read the podcast at an address.
+pub fn find_podcasts(query: String) -> Result<Vec<PodcastFound>> {
+    podcasts::get()?.find(&query)
+}
+
+pub fn subscribe_podcast(feed_url: String) -> Result<PodcastShow> {
+    podcasts::get()?.subscribe(&feed_url, true)
+}
+
+pub fn unsubscribe_podcast(show_id: i64, delete_files: bool) -> Result<()> {
+    podcasts::get()?.unsubscribe(show_id, delete_files)
+}
+
+pub fn podcast_shows() -> Result<Vec<PodcastShow>> {
+    podcasts::get()?.shows()
+}
+
+/// Episodes of one show (or of all shows), newest first. `limit` 0 = all.
+pub fn podcast_episodes(show_id: Option<i64>, view: EpisodeView, limit: u32) -> Result<Vec<PodcastEpisode>> {
+    podcasts::get()?.episodes(show_id, view, limit)
+}
+
+pub fn podcast_episode(id: i64) -> Result<PodcastEpisode> {
+    podcasts::get()?.episode(id)
+}
+
+pub fn set_podcast_options(show_id: i64, auto_download: bool, transcribe: bool) -> Result<()> {
+    podcasts::get()?.set_options(show_id, auto_download, transcribe)
+}
+
+/// Look for new episodes now (one show, or all). Returns how many were found.
+pub fn check_podcasts(show_id: Option<i64>) -> Result<u32> {
+    Ok(podcasts::get()?.check(show_id)? as u32)
+}
+
+/// Queue an episode download; returns its id in the Downloads list.
+pub fn download_episode(id: i64) -> Result<i64> {
+    podcasts::get()?.download(id)
+}
+
+pub fn set_episodes_played(ids: Vec<i64>, played: bool) -> Result<()> {
+    podcasts::get()?.set_played(&ids, played)
+}
+
+pub fn set_show_played(show_id: i64) -> Result<()> {
+    podcasts::get()?.set_show_played(show_id)
+}
+
+pub fn delete_episode_file(id: i64) -> Result<()> {
+    podcasts::get()?.delete_file(id)
+}
+
+pub fn search_episodes(query: String) -> Result<Vec<EpisodeHit>> {
+    podcasts::get()?.search(&query)
+}
+
+pub fn episode_transcript(id: i64) -> Result<Vec<TranscriptLine>> {
+    podcasts::get()?.transcript(id)
+}
+
+pub fn transcribe_episode(id: i64) -> Result<()> {
+    podcasts::get()?.transcribe(id)
+}
+
+pub fn cancel_transcription(id: i64) -> Result<()> {
+    podcasts::get()?.cancel_transcription(id)
+}
+
+pub fn transcriber_status() -> Result<TranscriberStatus> {
+    Ok(podcasts::get()?.transcriber_status())
+}
+
+/// Download the transcriber (once), streaming progress.
+pub fn install_transcriber(sink: StreamSink<ToolProgress>) {
+    std::thread::spawn(move || {
+        let _ = podcasts::install_transcriber(&|p| {
+            let _ = sink.add(p);
+        });
+    });
+}
+
+/// Ask for an OPML file and subscribe to its podcasts. None when no file was chosen.
+pub fn import_podcasts() -> Result<Option<OpmlImport>> {
+    let Some(path) = rfd::FileDialog::new()
+        .set_title("Import podcasts (OPML)")
+        .add_filter("Podcast lists", &["opml", "xml", "txt"])
+        .pick_file()
+    else {
+        return Ok(None);
+    };
+    Ok(Some(podcasts::get()?.import_opml(&path)?))
+}
+
+/// Ask where to save the subscription list (OPML). Returns the file, None when cancelled.
+pub fn export_podcasts() -> Result<Option<String>> {
+    let Some(path) = rfd::FileDialog::new()
+        .set_title("Export podcasts (OPML)")
+        .set_file_name("Reelstow podcasts.opml")
+        .add_filter("OPML", &["opml"])
+        .save_file()
+    else {
+        return Ok(None);
+    };
+    podcasts::get()?.export_opml(&path)?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+/// Open a web address in the default browser.
+pub fn open_url(url: String) -> Result<()> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        anyhow::bail!("not a web address");
+    }
+    open_path(url)
 }

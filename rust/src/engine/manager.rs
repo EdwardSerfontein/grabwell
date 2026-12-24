@@ -313,6 +313,7 @@ impl Manager {
             watch_clipboard: flag("watch_clipboard", true),
             auto_update_tools: flag("auto_update_tools", true),
             last_preset_key: get("last_preset_key").unwrap_or_default(),
+            podcast_check_hours: get("podcast_check_hours").and_then(|v| v.parse().ok()).unwrap_or(3),
         }
     }
 
@@ -331,6 +332,7 @@ impl Manager {
             store.set_setting("watch_clipboard", b(s.watch_clipboard))?;
             store.set_setting("auto_update_tools", b(s.auto_update_tools))?;
             store.set_setting("last_preset_key", &s.last_preset_key)?;
+            store.set_setting("podcast_check_hours", &s.podcast_check_hours.to_string())?;
         }
         self.state.lock().unwrap().max_concurrent = n;
         self.wake();
@@ -445,6 +447,10 @@ fn run_job_inner(mgr: &'static Manager, id: i64) -> Result<Option<String>> {
     }) else {
         bail!("download was removed");
     };
+
+    if item.preset_key == super::podcasts::EPISODE_PRESET {
+        return run_episode(mgr, &item);
+    }
 
     let output_dir = PathBuf::from(&item.output_dir);
     std::fs::create_dir_all(&output_dir)?;
@@ -574,6 +580,35 @@ fn run_job_inner(mgr: &'static Manager, id: i64) -> Result<Option<String>> {
         bail!(last_lines.join("\n"));
     }
     bail!("yt-dlp exited with {status}")
+}
+
+/// A podcast episode: a plain file download (resumable), then tags.
+fn run_episode(mgr: &'static Manager, item: &DownloadItem) -> Result<Option<String>> {
+    let id = item.id;
+    mgr.update(id, false, |it| it.stage = "Downloading episode".into());
+    let progress = |done: i64, total: i64, speed: f64, eta: i64| {
+        mgr.update(id, false, |it| {
+            it.status = DownloadStatus::Downloading;
+            it.downloaded_bytes = done;
+            it.total_bytes = total;
+            it.progress = if total > 0 { (done as f64 / total as f64).clamp(0.0, 1.0) } else { 0.0 };
+            it.speed_bps = speed;
+            it.eta_secs = eta;
+            if eta == 0 && speed == 0.0 {
+                it.status = DownloadStatus::Processing;
+                it.stage = "Writing tags".into();
+            }
+        });
+    };
+    let stop = || {
+        mgr.state
+            .lock()
+            .unwrap()
+            .running
+            .get(&id)
+            .is_some_and(|r| r.stop != Stop::No)
+    };
+    super::podcasts::download_job(&item.url, &item.output_dir, item.options.episode_id, &progress, &stop)
 }
 
 /// Subtitles are embedded in the video; drop the separate .srt/.vtt files yt-dlp may leave.
