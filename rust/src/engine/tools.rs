@@ -358,10 +358,18 @@ fn extract_folder(zip_path: &Path, dest: &Path) -> Result<()> {
 }
 
 /// Earlier versions kept yt-dlp as one file; the folder build replaces it.
+/// Also removes tools set aside while they were running (see [replace_file]).
 fn cleanup_legacy() {
     let old = bin_dir().join("yt-dlp.exe");
     if old.is_file() {
         let _ = std::fs::remove_file(old);
+    }
+    if let Ok(entries) = std::fs::read_dir(bin_dir()) {
+        for e in entries.flatten() {
+            if e.file_name().to_string_lossy().ends_with(".old") && e.path().is_file() {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
     }
 }
 
@@ -369,28 +377,49 @@ fn cleanup_legacy() {
 
 const UPDATE_STAMP: &str = "last_update_check";
 
-/// Latest yt-dlp release tag, read from GitHub's "latest" redirect (no API quota).
-fn latest_ytdlp_version() -> Result<String> {
-    let c =reqwest::blocking::Client::builder()
+/// Latest release tag of a GitHub project, read from the "latest" redirect (no API quota).
+fn latest_release(repo: &str) -> Result<String> {
+    let c = reqwest::blocking::Client::builder()
         .user_agent(UA)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(20))
         .build()?;
-    let resp = c.head("https://github.com/yt-dlp/yt-dlp/releases/latest").send()?;
+    let resp = c
+        .head(format!("https://github.com/{repo}/releases/latest"))
+        .send()?;
     let loc = resp
         .headers()
         .get(reqwest::header::LOCATION)
         .and_then(|v| v.to_str().ok())
-        .ok_or_else(|| anyhow!("no release redirect"))?;
+        .ok_or_else(|| anyhow!("no release redirect for {repo}"))?;
     let tag = loc.rsplit('/').next().unwrap_or("").trim().to_string();
-    if tag.is_empty() {
-        bail!("no release tag");
+    if tag.is_empty() || tag == "latest" {
+        bail!("no release tag for {repo}");
     }
     Ok(tag)
 }
 
-/// Update yt-dlp when a newer release exists. Checks at most every `min_hours`.
-/// Returns the new version when it updated.
+/// Is version `a` newer than `b`? Compares the numbers in order (2.9.10 > 2.9.9);
+/// a leading "v" is ignored.
+fn is_newer(a: &str, b: &str) -> bool {
+    let nums = |v: &str| -> Vec<u64> {
+        v.trim()
+            .trim_start_matches('v')
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|p| !p.is_empty())
+            .map(|p| p.parse().unwrap_or(0))
+            .collect()
+    };
+    nums(a) > nums(b)
+}
+
+/// The tools kept up to date: name, GitHub project.
+const UPDATED_TOOLS: &[(&str, &str)] = &[("yt-dlp", "yt-dlp/yt-dlp"), ("deno", "denoland/deno")];
+
+/// Update yt-dlp and Deno when newer releases exist (both are needed for YouTube,
+/// and old copies break as YouTube changes). Checks at most every `min_hours`.
+/// Each update is downloaded and checked against its published SHA-256 before it
+/// replaces the old copy. Returns what was updated ("deno 2.9.10"), if anything.
 pub fn auto_update(min_hours: u64, report: &dyn Fn(ToolProgress)) -> Result<Option<String>> {
     let stamp = bin_dir().join(UPDATE_STAMP);
     let last: i64 = std::fs::read_to_string(&stamp)
@@ -400,28 +429,86 @@ pub fn auto_update(min_hours: u64, report: &dyn Fn(ToolProgress)) -> Result<Opti
     if now_millis() - last < (min_hours as i64) * 3_600_000 {
         return Ok(None);
     }
-    report(ToolProgress {
-        tool: "yt-dlp".into(),
-        stage: "check".into(),
-        downloaded: 0,
-        total: 0,
-        message: None,
-    });
-    let latest = latest_ytdlp_version()?;
-    let installed = version_of("yt-dlp", &exe("yt-dlp")).unwrap_or_default();
-    let _ = std::fs::write(&stamp, now_millis().to_string());
-    if installed == latest {
-        return Ok(None);
+    let mut updated = Vec::new();
+    let mut failures = Vec::new();
+    let mut checked = 0;
+    for (name, repo) in UPDATED_TOOLS {
+        report(ToolProgress {
+            tool: name.to_string(),
+            stage: "check".into(),
+            downloaded: 0,
+            total: 0,
+            message: None,
+        });
+        let latest = match latest_release(repo) {
+            Ok(v) => v,
+            Err(e) => {
+                failures.push(format!("{name}: {e:#}"));
+                continue;
+            }
+        };
+        checked += 1;
+        let installed = version_of(name, &exe(name)).unwrap_or_default();
+        let wanted = match *name {
+            // yt-dlp: any other release than the installed one (its tags are dates).
+            "yt-dlp" => installed != latest,
+            _ => installed.is_empty() || is_newer(&latest, &installed),
+        };
+        if !wanted {
+            continue;
+        }
+        match install_some(true, Some(name), report) {
+            Ok(()) => updated.push(format!("{name} {}", latest.trim_start_matches('v'))),
+            Err(e) => failures.push(format!("{e:#}")),
+        }
     }
-    install_some(true, Some("yt-dlp"), report)?;
-    Ok(Some(latest))
+    // Only a check that reached GitHub counts; otherwise try again next start.
+    if checked > 0 {
+        let _ = std::fs::write(&stamp, now_millis().to_string());
+    }
+    if updated.is_empty() && !failures.is_empty() {
+        bail!(failures.join("; "));
+    }
+    Ok(if updated.is_empty() { None } else { Some(updated.join(", ")) })
 }
 
+/// Move `from` over `to`. A program that is running can't be deleted on Windows,
+/// but it can be renamed: it is set aside as <name>.old and removed on a later start.
 pub(crate) fn replace_file(from: &Path, to: &PathBuf) -> Result<()> {
-    if to.exists() {
-        std::fs::remove_file(to)
+    if to.exists() && std::fs::remove_file(to).is_err() {
+        let aside = PathBuf::from(format!("{}.old", to.display()));
+        let _ = std::fs::remove_file(&aside);
+        std::fs::rename(to, &aside)
             .with_context(|| format!("replacing {} (is it in use?)", to.display()))?;
     }
     std::fs::rename(from, to)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compares_versions() {
+        assert!(is_newer("v2.9.10", "2.9.9"));
+        assert!(is_newer("v3.0.0", "2.10.1"));
+        assert!(!is_newer("v2.9.9", "2.9.9"));
+        assert!(!is_newer("v2.9.8", "2.9.9"));
+        assert!(is_newer("2026.12.01", "2026.11.30"));
+    }
+
+    #[test]
+    fn replaces_files() {
+        let dir = std::env::temp_dir().join(format!("reelstow-replace-{}", now_millis()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let to = dir.join("tool.exe");
+        let from = dir.join("tool.new");
+        std::fs::write(&to, b"old").unwrap();
+        std::fs::write(&from, b"new").unwrap();
+        replace_file(&from, &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"new");
+        assert!(!from.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

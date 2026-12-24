@@ -48,7 +48,8 @@ and Deno.
 - Files are tagged for Windows Explorer and music players: title, artist, album, track number, year, genre, cover art.
 - Clear advice when something goes wrong (sign-in needed, age limit, network, disk full).
 - Sign-in from your browser for age-restricted or members-only videos.
-- Downloads and verifies its own tools on first run and keeps yt-dlp up to date automatically.
+- Downloads and verifies its own tools on first run and keeps yt-dlp and Deno up to date
+  automatically (YouTube needs both; each update is checked against its published SHA-256).
 
 ## Download
 

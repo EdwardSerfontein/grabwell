@@ -60,7 +60,7 @@ class AppState extends ChangeNotifier {
   String? toolsError;
   ToolProgress? toolProgress;
 
-  /// Set while yt-dlp updates itself in the background ("Updating yt-dlp…").
+  /// Set while yt-dlp or Deno updates itself in the background ("Updating deno…").
   String? updateNote;
   late AppSettings settings;
 

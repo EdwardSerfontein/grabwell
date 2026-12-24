@@ -181,8 +181,8 @@ class SettingsDialog extends StatelessWidget {
                       s.watchClipboard, (v) => s.copyWith(watchClipboard: v)),
                   toggle('Notify when a download finishes', 'A Windows notification; click it to see the file.',
                       s.notifyOnFinish, (v) => s.copyWith(notifyOnFinish: v)),
-                  toggle('Keep yt-dlp up to date',
-                      'Checks twice a day. Sites change often, and new yt-dlp versions keep up.',
+                  toggle('Keep yt-dlp and Deno up to date',
+                      'Checks twice a day. Sites change often (YouTube needs both), and new versions keep up.',
                       s.autoUpdateTools, (v) => s.copyWith(autoUpdateTools: v)),
                   Row(
                     children: [
