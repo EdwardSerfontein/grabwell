@@ -165,6 +165,10 @@ pub fn parse(xml: &str) -> Result<Feed> {
 const ITUNES: &str = "itunes.com";
 const PODCAST: &str = "podcastindex.org";
 const MEDIA: &str = "search.yahoo.com/mrss";
+const YOUTUBE: &str = "youtube.com/xml/schemas";
+
+/// Mime type given to episodes that are web videos (YouTube), downloaded with yt-dlp.
+pub const WEB_VIDEO: &str = "video/x-web-page";
 
 fn parse_rss<'a>(channel: Node<'a, 'a>, root: Node<'a, 'a>) -> Feed {
     let image = child_ns(channel, "image", ITUNES)
@@ -264,31 +268,47 @@ fn parse_atom<'a>(feed: Node<'a, 'a>) -> Feed {
     };
     let mut episodes = Vec::new();
     for entry in feed.children().filter(|c| c.is_element() && c.tag_name().name() == "entry") {
-        let Some(enc) = entry.children().find(|c| {
+        let enc = entry.children().find(|c| {
             c.is_element() && c.tag_name().name() == "link" && c.attribute("rel") == Some("enclosure")
-        }) else {
-            continue;
+        });
+        // YouTube channel and playlist feeds: each entry is a video page, fetched with yt-dlp.
+        let group = child_ns(entry, "group", MEDIA);
+        let is_video = enc.is_none() && child_ns(entry, "videoId", YOUTUBE).is_some();
+        let (url, mime, size) = match enc {
+            Some(e) => (
+                e.attribute("href").unwrap_or("").to_string(),
+                e.attribute("type").unwrap_or("").to_string(),
+                e.attribute("length").and_then(|l| l.parse().ok()).unwrap_or(0),
+            ),
+            None if is_video => (link_of(entry, "alternate"), WEB_VIDEO.to_string(), 0),
+            None => continue,
         };
-        let url = enc.attribute("href").unwrap_or("").to_string();
-        if url.is_empty() {
+        // Shorts make poor listening; leave them out.
+        if url.is_empty() || (is_video && url.contains("/shorts/")) {
             continue;
         }
-        let notes = [text_of(atom(entry, "content")), text_of(atom(entry, "summary"))]
+        let media_notes = text_of(group.and_then(|g| child_ns(g, "description", MEDIA)));
+        let notes = [text_of(atom(entry, "content")), text_of(atom(entry, "summary")), media_notes]
             .into_iter()
             .max_by_key(|s| s.len())
             .unwrap_or_default();
         let id = text_of(atom(entry, "id"));
+        let image = group
+            .and_then(|g| child_ns(g, "thumbnail", MEDIA))
+            .and_then(|t| t.attribute("url"))
+            .unwrap_or("")
+            .to_string();
         episodes.push(FeedEpisode {
             guid: if id.is_empty() { url.clone() } else { id },
             title: html_to_text(&text_of(atom(entry, "title"))),
             description: html_to_text(&notes),
             published: parse_date(&text_of(atom(entry, "published").or_else(|| atom(entry, "updated")))),
             duration_secs: parse_duration(&text_of(child_ns(entry, "duration", ITUNES))),
+            link: if is_video { url.clone() } else { link_of(entry, "alternate") },
             url,
-            mime: enc.attribute("type").unwrap_or("").to_string(),
-            size: enc.attribute("length").and_then(|l| l.parse().ok()).unwrap_or(0),
-            image: String::new(),
-            link: link_of(entry, "alternate"),
+            mime,
+            size,
+            image,
             season: 0,
             number: 0,
         });
@@ -561,6 +581,25 @@ fn parse_iso(s: &str) -> i64 {
     (days_from_civil(y, m, d) * 86_400 + h * 3600 + mi * 60 + se - offset * 60) * 1000
 }
 
+/// The picture a web page offers for sharing (`<meta property="og:image">`).
+pub fn find_page_image(html: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(i) = lower[from..].find("<meta") {
+        let start = from + i;
+        let end = lower[start..].find('>').map(|e| start + e)?;
+        let tag = &html[start..end];
+        let ltag = &lower[start..end];
+        if ltag.contains("og:image") && !ltag.contains("og:image:") {
+            if let Some(c) = attr_value(tag, "content").filter(|c| c.starts_with("http")) {
+                return Some(decode_entities(&c));
+            }
+        }
+        from = end;
+    }
+    None
+}
+
 /// The address of a feed a web page announces (`<link rel="alternate" type="application/rss+xml">`).
 pub fn find_feed_link(html: &str, base: &str) -> Option<String> {
     let lower = html.to_ascii_lowercase();
@@ -685,5 +724,45 @@ mod tests {
         assert_eq!(parse_duration("1:00"), 60);
         let html = r#"<head><link rel="alternate" type="application/rss+xml" title="x" href="/feed.xml?a=1&amp;b=2"></head>"#;
         assert_eq!(find_feed_link(html, "https://ex.org/pod/").as_deref(), Some("https://ex.org/feed.xml?a=1&b=2"));
+        let page = r#"<meta property="og:image:width" content="900"><meta property="og:image" content="https://yt3.example/a.jpg">"#;
+        assert_eq!(find_page_image(page).as_deref(), Some("https://yt3.example/a.jpg"));
+    }
+
+    #[test]
+    fn reads_youtube_channel_feeds() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <title>Some Channel</title>
+ <link rel="alternate" href="https://www.youtube.com/channel/UCabc"/>
+ <author><name>Some Channel</name></author>
+ <entry>
+  <id>yt:video:short1</id><yt:videoId>short1</yt:videoId>
+  <title>A short</title>
+  <link rel="alternate" href="https://www.youtube.com/shorts/short1"/>
+  <published>2026-12-15T14:00:07+00:00</published>
+ </entry>
+ <entry>
+  <id>yt:video:vid1</id><yt:videoId>vid1</yt:videoId>
+  <title>A long talk &amp; more</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=vid1"/>
+  <published>2026-12-10T10:00:00+00:00</published>
+  <media:group>
+   <media:thumbnail url="https://i2.ytimg.com/vi/vid1/hqdefault.jpg" width="480" height="360"/>
+   <media:description>What the talk is about.</media:description>
+  </media:group>
+ </entry>
+</feed>"#;
+        let f = parse(xml).unwrap();
+        assert_eq!(f.title, "Some Channel");
+        assert_eq!(f.link, "https://www.youtube.com/channel/UCabc");
+        assert_eq!(f.episodes.len(), 1, "shorts are left out");
+        let e = &f.episodes[0];
+        assert_eq!(e.url, "https://www.youtube.com/watch?v=vid1");
+        assert_eq!(e.mime, WEB_VIDEO);
+        assert_eq!(e.guid, "yt:video:vid1");
+        assert_eq!(e.title, "A long talk & more");
+        assert_eq!(e.description, "What the talk is about.");
+        assert_eq!(e.image, "https://i2.ytimg.com/vi/vid1/hqdefault.jpg");
+        assert!(e.published > 0);
     }
 }

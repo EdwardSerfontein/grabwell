@@ -156,11 +156,12 @@ class PodcastState extends ChangeNotifier {
     await refresh();
   }
 
-  Future<void> setOptions(PodcastShow s, {bool? autoDownload, bool? transcribe}) async {
+  Future<void> setOptions(PodcastShow s, {bool? autoDownload, bool? transcribe, int? keepLatest}) async {
     await core.setPodcastOptions(
       showId: s.id,
       autoDownload: autoDownload ?? s.autoDownload,
       transcribe: transcribe ?? s.transcribe,
+      keepLatest: keepLatest ?? s.keepLatest,
     );
     await refresh();
   }

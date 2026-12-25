@@ -104,7 +104,7 @@ class _AddPodcastDialogState extends State<_AddPodcastDialog> {
               onSubmitted: (_) => _find(),
               decoration: InputDecoration(
                 labelText: 'Podcast name, or its address',
-                hintText: 'e.g. "history" or https://example.com/feed.xml',
+                hintText: 'e.g. "history", https://example.com/feed.xml or a YouTube channel',
                 border: const OutlineInputBorder(),
                 prefixIcon: const Icon(Icons.search),
                 suffixIcon: Padding(
@@ -125,7 +125,8 @@ class _AddPodcastDialogState extends State<_AddPodcastDialog> {
             const SizedBox(height: 6),
             Text(
               'Searches the Apple Podcasts directory. A feed (RSS) address, an Apple Podcasts '
-              'link or a podcast\'s website works too.',
+              'link or a podcast\'s website works too, and so does a YouTube channel or playlist '
+              'link: its new videos are then saved as sound.',
               style: text.bodySmall,
             ),
             if (_error != null) ...[

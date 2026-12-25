@@ -671,6 +671,12 @@ class PodcastShow {
   final String folder;
   final bool autoDownload;
   final bool transcribe;
+
+  /// Keep only this many downloaded episodes (0: keep all); older ones go to the Recycle Bin.
+  final PlatformInt64 keepLatest;
+
+  /// A YouTube channel or playlist followed like a podcast (episodes are saved as M4A).
+  final bool isVideoChannel;
   final PlatformInt64 episodeCount;
   final PlatformInt64 unplayed;
   final PlatformInt64 downloaded;
@@ -690,6 +696,8 @@ class PodcastShow {
     required this.folder,
     required this.autoDownload,
     required this.transcribe,
+    required this.keepLatest,
+    required this.isVideoChannel,
     required this.episodeCount,
     required this.unplayed,
     required this.downloaded,
@@ -711,6 +719,8 @@ class PodcastShow {
       folder.hashCode ^
       autoDownload.hashCode ^
       transcribe.hashCode ^
+      keepLatest.hashCode ^
+      isVideoChannel.hashCode ^
       episodeCount.hashCode ^
       unplayed.hashCode ^
       downloaded.hashCode ^
@@ -734,6 +744,8 @@ class PodcastShow {
           folder == other.folder &&
           autoDownload == other.autoDownload &&
           transcribe == other.transcribe &&
+          keepLatest == other.keepLatest &&
+          isVideoChannel == other.isVideoChannel &&
           episodeCount == other.episodeCount &&
           unplayed == other.unplayed &&
           downloaded == other.downloaded &&

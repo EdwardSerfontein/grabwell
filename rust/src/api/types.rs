@@ -248,6 +248,10 @@ pub struct PodcastShow {
     pub folder: String,
     pub auto_download: bool,
     pub transcribe: bool,
+    /// Keep only this many downloaded episodes (0: keep all); older ones go to the Recycle Bin.
+    pub keep_latest: i64,
+    /// A YouTube channel or playlist followed like a podcast (episodes are saved as M4A).
+    pub is_video_channel: bool,
     pub episode_count: i64,
     pub unplayed: i64,
     pub downloaded: i64,

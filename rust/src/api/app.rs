@@ -242,8 +242,22 @@ pub fn podcast_episode(id: i64) -> Result<PodcastEpisode> {
     podcasts::get()?.episode(id)
 }
 
-pub fn set_podcast_options(show_id: i64, auto_download: bool, transcribe: bool) -> Result<()> {
-    podcasts::get()?.set_options(show_id, auto_download, transcribe)
+pub fn set_podcast_options(show_id: i64, auto_download: bool, transcribe: bool, keep_latest: i64) -> Result<()> {
+    podcasts::get()?.set_options(show_id, auto_download, transcribe, keep_latest)
+}
+
+/// Free space, in bytes, on the drive holding `path` (or its nearest existing parent).
+#[flutter_rust_bridge::frb(sync)]
+pub fn free_space(path: String) -> Option<u64> {
+    let mut p = std::path::PathBuf::from(path);
+    loop {
+        if p.exists() {
+            return fs2::available_space(&p).ok();
+        }
+        if !p.pop() {
+            return None;
+        }
+    }
 }
 
 /// Look for new episodes now (one show, or all). Returns how many were found.

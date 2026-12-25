@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../app_state.dart';
 import '../format.dart';
+import '../rust/api/app.dart' as core;
 import '../rust/api/types.dart';
 import 'analysis_card.dart';
 import 'download_tile.dart';
@@ -234,7 +235,9 @@ class _HomePageState extends State<HomePage> {
                     label: Text('Resume ${state.pausedCount}'),
                   ),
                 IconButton(
-                  tooltip: 'Open download folder',
+                  tooltip: _freeBytes() == null
+                      ? 'Open download folder'
+                      : 'Open download folder (${formatBytes(_freeBytes()!)} free)',
                   icon: const Icon(Icons.folder_open_outlined),
                   onPressed: () => state.open(state.settings.outputDir),
                 ),
@@ -254,6 +257,7 @@ class _HomePageState extends State<HomePage> {
                 if (!state.toolsReady || state.installingTools)
                   _toolsBanner(scheme),
                 if (state.updateNote != null) _updateBanner(scheme),
+                if ((_freeBytes() ?? _lowSpace) < _lowSpace) _spaceBanner(scheme),
                 if (state.section == AppSection.podcasts)
                   Expanded(child: PodcastsPage(app: state))
                 else
@@ -496,6 +500,40 @@ class _HomePageState extends State<HomePage> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Below this much free space on the download drive, a warning shows.
+  static const _lowSpace = 2 * 1024 * 1024 * 1024;
+
+  int? _freeBytes() {
+    final free = core.freeSpace(path: state.settings.outputDir);
+    return free?.toInt();
+  }
+
+  Widget _spaceBanner(ColorScheme scheme) {
+    return Container(
+      width: double.infinity,
+      color: scheme.errorContainer,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+      child: Row(
+        children: [
+          Icon(Icons.storage, color: scheme.onErrorContainer, size: 20),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              'Only ${formatBytes(_freeBytes() ?? 0)} free on the download drive. Downloads may fail: '
+              'free some space, or choose another folder in Settings. Podcasts can keep only '
+              'their latest downloads (on each show\'s page).',
+              style: TextStyle(color: scheme.onErrorContainer),
+            ),
+          ),
+          TextButton(
+            onPressed: () => state.open(state.settings.outputDir),
+            child: const Text('Open folder'),
+          ),
+        ],
       ),
     );
   }

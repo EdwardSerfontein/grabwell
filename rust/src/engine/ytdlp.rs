@@ -39,7 +39,7 @@ fn tool_args() -> Vec<String> {
     args
 }
 
-fn run_json(args: &[String]) -> Result<Value> {
+pub(crate) fn run_json(args: &[String]) -> Result<Value> {
     let ytdlp = exe("yt-dlp");
     if !ytdlp.exists() {
         bail!("yt-dlp is not installed yet");

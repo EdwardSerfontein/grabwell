@@ -509,7 +509,10 @@ class _ShowHeader extends StatelessWidget {
                 itemBuilder: (_) => [
                   const PopupMenuItem(value: 'played', child: Text('Mark every episode as played')),
                   if (show.link.startsWith('http'))
-                    const PopupMenuItem(value: 'site', child: Text('Open the podcast\'s website')),
+                    PopupMenuItem(
+                      value: 'site',
+                      child: Text(show.isVideoChannel ? 'Open on YouTube' : 'Open the podcast\'s website'),
+                    ),
                   const PopupMenuItem(value: 'unsubscribe', child: Text('Unsubscribe…')),
                 ],
               ),
@@ -533,10 +536,67 @@ class _ShowHeader extends StatelessWidget {
                   await pods.setOptions(show, transcribe: v);
                 },
               ),
+              _KeepChoice(
+                value: show.keepLatest,
+                onChanged: (v) => pods.setOptions(show, keepLatest: v),
+              ),
             ],
           ),
+          if (show.isVideoChannel)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                'A YouTube channel: new videos are saved as sound (M4A), tagged like episodes. '
+                'Shorts are left out.',
+                style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+              ),
+            ),
           const SizedBox(height: 4),
           const Divider(height: 1),
+        ],
+      ),
+    );
+  }
+}
+
+/// How many downloaded episodes a show keeps; older ones go to the Recycle Bin.
+class _KeepChoice extends StatelessWidget {
+  const _KeepChoice({required this.value, required this.onChanged});
+
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  static const _choices = [0, 1, 3, 5, 10, 25];
+
+  @override
+  Widget build(BuildContext context) {
+    final choices = _choices.contains(value) ? _choices : [..._choices, value];
+    return Tooltip(
+      message: 'Older downloads go to the Recycle Bin, so they can still be restored.',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.auto_delete_outlined, size: 20),
+          const SizedBox(width: 8),
+          DropdownButton<int>(
+            value: value,
+            style: Theme.of(context).textTheme.bodyMedium,
+            underline: const SizedBox.shrink(),
+            onChanged: (v) {
+              if (v != null) onChanged(v);
+            },
+            items: [
+              for (final n in choices)
+                DropdownMenuItem(
+                  value: n,
+                  child: Text(switch (n) {
+                    0 => 'Keep all downloads',
+                    1 => 'Keep only the latest download',
+                    _ => 'Keep only the latest $n downloads',
+                  }),
+                ),
+            ],
+          ),
         ],
       ),
     );

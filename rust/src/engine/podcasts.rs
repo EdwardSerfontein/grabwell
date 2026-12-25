@@ -122,6 +122,9 @@ fn open_db(path: &Path) -> Result<Connection> {
          CREATE VIRTUAL TABLE IF NOT EXISTS episode_fts USING fts5(title, show, notes);
          CREATE VIRTUAL TABLE IF NOT EXISTS line_fts USING fts5(text);",
     )?;
+    // Added in 1.3; fails harmlessly when the columns are already there.
+    let _ = conn.execute("ALTER TABLE shows ADD COLUMN keep_latest INTEGER NOT NULL DEFAULT 0", []);
+    let _ = conn.execute("ALTER TABLE episodes ADD COLUMN downloaded_at INTEGER NOT NULL DEFAULT 0", []);
     Ok(conn)
 }
 
@@ -242,6 +245,8 @@ fn row_show(r: &Row) -> rusqlite::Result<PodcastShow> {
         folder: r.get("folder")?,
         auto_download: r.get::<_, i64>("auto_download")? != 0,
         transcribe: r.get::<_, i64>("transcribe")? != 0,
+        keep_latest: r.get("keep_latest")?,
+        is_video_channel: r.get::<_, String>("feed_url")?.contains("youtube.com/feeds/"),
         episode_count: r.get("episode_count")?,
         unplayed: r.get("unplayed")?,
         downloaded: r.get("downloaded")?,
@@ -393,7 +398,10 @@ impl Podcasts {
                 return itunes_lookup(&id);
             }
         }
-        let (feed_url, feed) = fetch_feed_or_page(url)?;
+        let (feed_url, mut feed) = fetch_feed_or_page(url)?;
+        if feed.image.is_empty() && feed.link.starts_with("http") {
+            feed.image = page_image(&feed.link).unwrap_or_default();
+        }
         Ok(PodcastFound {
             title: feed.title,
             author: feed.author,
@@ -424,6 +432,10 @@ impl Podcasts {
         let feed_url = fetched.final_url.as_deref().unwrap_or(feed_url).to_string();
         if let Some(id) = self.show_id_for_feed(&feed_url) {
             return self.show(id);
+        }
+        let mut feed = feed;
+        if feed.image.is_empty() && feed.link.starts_with("http") {
+            feed.image = page_image(&feed.link).unwrap_or_default();
         }
         let base = manager::get()?.settings().output_dir;
         let title = if feed.title.is_empty() { "Podcast".to_string() } else { feed.title.clone() };
@@ -520,16 +532,63 @@ impl Podcasts {
         }
     }
 
-    pub fn set_options(&self, show_id: i64, auto_download: bool, transcribe: bool) -> Result<()> {
+    /// `keep_latest`: keep only this many downloaded episodes of the show (0 keeps all);
+    /// older ones go to the Recycle Bin.
+    pub fn set_options(&self, show_id: i64, auto_download: bool, transcribe: bool, keep_latest: i64) -> Result<()> {
         {
             let conn = self.conn.lock().unwrap();
             conn.execute(
-                "UPDATE shows SET auto_download = ?2, transcribe = ?3 WHERE id = ?1",
-                params![show_id, auto_download as i64, transcribe as i64],
+                "UPDATE shows SET auto_download = ?2, transcribe = ?3, keep_latest = ?4 WHERE id = ?1",
+                params![show_id, auto_download as i64, transcribe as i64, keep_latest.max(0)],
             )?;
         }
+        self.prune(show_id);
         self.changed(Some(show_id), None);
         Ok(())
+    }
+
+    /// Move a show's downloaded episodes beyond its "keep latest" number to the Recycle
+    /// Bin, most recently downloaded kept first. Returns how many were removed.
+    pub fn prune(&self, show_id: i64) -> usize {
+        let old: Vec<(i64, String)> = {
+            let conn = self.conn.lock().unwrap();
+            let keep: i64 = conn
+                .query_row("SELECT keep_latest FROM shows WHERE id = ?1", [show_id], |r| r.get(0))
+                .unwrap_or(0);
+            if keep <= 0 {
+                return 0;
+            }
+            let Ok(mut st) = conn.prepare(
+                "SELECT id, file_path FROM episodes WHERE show_id = ?1 AND file_path IS NOT NULL
+                 ORDER BY downloaded_at DESC, published DESC",
+            ) else {
+                return 0;
+            };
+            let rows = st
+                .query_map([show_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+                .map(|m| m.flatten().collect::<Vec<_>>())
+                .unwrap_or_default();
+            // Files deleted outside Reelstow don't count.
+            rows.into_iter().filter(|(_, p)| Path::new(p).is_file()).skip(keep as usize).collect()
+        };
+        let mut removed = 0;
+        for (id, path) in old {
+            let p = Path::new(&path);
+            let mut files = vec![p.to_path_buf()];
+            let t = transcript_path(p);
+            if t.is_file() {
+                files.push(t);
+            }
+            if trash::delete_all(&files).is_ok() {
+                let conn = self.conn.lock().unwrap();
+                let _ = conn.execute("UPDATE episodes SET file_path = NULL WHERE id = ?1", [id]);
+                removed += 1;
+            }
+        }
+        if removed > 0 {
+            self.changed(Some(show_id), None);
+        }
+        removed
     }
 
     /// Stop following a show. Its downloaded episodes stay unless `delete_files`.
@@ -726,8 +785,8 @@ impl Podcasts {
     fn set_file(&self, episode_id: i64, path: &Path) {
         let conn = self.conn.lock().unwrap();
         let _ = conn.execute(
-            "UPDATE episodes SET file_path = ?2 WHERE id = ?1",
-            params![episode_id, path.to_string_lossy()],
+            "UPDATE episodes SET file_path = ?2, downloaded_at = ?3 WHERE id = ?1",
+            params![episode_id, path.to_string_lossy(), now_millis()],
         );
     }
 
@@ -1200,6 +1259,100 @@ struct Fetched {
 }
 
 fn fetch_feed(url: &str, etag: Option<&str>, modified: Option<&str>) -> Result<Fetched> {
+    // YouTube's feeds fail now and then with a server error that clears in seconds.
+    // Then the channel's own page is read with yt-dlp instead.
+    let youtube = url.contains("youtube.com/feeds/");
+    let tries = if youtube { 2 } else { 1 };
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        match fetch_feed_once(url, etag, modified) {
+            Err(_) if attempt < tries => std::thread::sleep(Duration::from_secs(3)),
+            Err(e) if youtube => {
+                return youtube_feed_via_ytdlp(url)
+                    .map(|feed| Fetched { feed: Some(feed), final_url: None, etag: None, last_modified: None })
+                    .map_err(|e2| e.context(format!("{e2:#}")))
+            }
+            r => return r,
+        }
+    }
+}
+
+/// A YouTube channel's or playlist's latest videos, listed by yt-dlp, as a feed.
+fn youtube_feed_via_ytdlp(feed_url: &str) -> Result<Feed> {
+    use super::ytdlp;
+    let u = reqwest::Url::parse(feed_url)?;
+    let q = |k: &str| u.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.to_string());
+    let list_url = match (q("channel_id"), q("playlist_id")) {
+        (Some(c), _) => format!("https://www.youtube.com/channel/{c}/videos"),
+        (None, Some(p)) => format!("https://www.youtube.com/playlist?list={p}"),
+        _ => bail!("not a YouTube channel or playlist"),
+    };
+    let settings = manager::get()?.settings();
+    let mut args = ytdlp::base_args(&settings);
+    args.extend(
+        [
+            "--flat-playlist", "-J", "--playlist-end", "20",
+            // Dates from "3 days ago"; enough to tell new videos from old ones.
+            "--extractor-args", "youtubetab:approximate_date", "--",
+        ]
+        .map(String::from),
+    );
+    args.push(list_url.clone());
+    let v = ytdlp::run_json(&args)?;
+    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let last_thumb = |v: &serde_json::Value| {
+        v.get("thumbnails")
+            .and_then(|t| t.as_array())
+            .and_then(|a| a.last())
+            .map(|t| s(t, "url"))
+            .unwrap_or_default()
+    };
+    let channel = [s(&v, "channel"), s(&v, "uploader"), s(&v, "title")]
+        .into_iter()
+        .find(|x| !x.is_empty())
+        .unwrap_or_default();
+    let episodes = v
+        .get("entries")
+        .and_then(|e| e.as_array())
+        .map(|a| a.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|e| {
+            let id = s(e, "id");
+            if id.is_empty() || s(e, "url").contains("/shorts/") {
+                return None;
+            }
+            let url = format!("https://www.youtube.com/watch?v={id}");
+            Some(feed::FeedEpisode {
+                // The same id the feed uses, so both ways find the same episodes.
+                guid: format!("yt:video:{id}"),
+                title: s(e, "title"),
+                description: s(e, "description"),
+                published: e.get("timestamp").and_then(|t| t.as_i64()).unwrap_or(0) * 1000,
+                duration_secs: e.get("duration").and_then(|d| d.as_f64()).unwrap_or(0.0) as i64,
+                link: url.clone(),
+                url,
+                mime: feed::WEB_VIDEO.into(),
+                size: 0,
+                image: last_thumb(e),
+                season: 0,
+                number: 0,
+            })
+        })
+        .collect();
+    Ok(Feed {
+        title: channel.clone(),
+        author: channel,
+        description: s(&v, "description"),
+        link: [s(&v, "channel_url"), s(&v, "webpage_url")].into_iter().find(|x| !x.is_empty()).unwrap_or(list_url),
+        image: String::new(),
+        language: String::new(),
+        episodes,
+    })
+}
+
+fn fetch_feed_once(url: &str, etag: Option<&str>, modified: Option<&str>) -> Result<Fetched> {
     let c = client(45)?;
     let mut req = c.get(url).header("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml, */*");
     if let Some(e) = etag {
@@ -1317,7 +1470,8 @@ pub fn download_job(
         conn.query_row("SELECT mime FROM episodes WHERE id = ?1", [episode_id], |r| r.get::<_, String>(0))
             .unwrap_or_default()
     };
-    let ext = extension_for(url, &mime);
+    let web_video = mime == feed::WEB_VIDEO;
+    let ext = if web_video { "m4a".to_string() } else { extension_for(url, &mime) };
     let title = ep.as_ref().map(|e| e.title.clone()).unwrap_or_else(|| "Episode".into());
     let stem = match ep.as_ref().and_then(|e| date_text(e.published)) {
         Some(d) => format!("{d} {}", safe_name(&title, 110)),
@@ -1329,9 +1483,20 @@ pub fn download_job(
         target = folder.join(format!("{stem} ({n}).{ext}"));
         n += 1;
     }
-    let part = PathBuf::from(format!("{}.part", target.to_string_lossy()));
+    let mut part = PathBuf::from(format!("{}.part", target.to_string_lossy()));
+    let mut ext = ext;
 
-    fetch_resumable(url, &part, progress, stop)?;
+    if web_video {
+        // yt-dlp picks the file type; the name follows it (normally M4A).
+        part = fetch_web_audio(url, &target.with_extension("download"), progress, stop)?;
+        let got = part.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        if !got.is_empty() && got != ext {
+            ext = got;
+            target = target.with_extension(&ext);
+        }
+    } else {
+        fetch_resumable(url, &part, progress, stop)?;
+    }
 
     let tagged = match (&ep, &show) {
         (Some(e), Some(s)) => tag_file(&part, &target, &ext, e, s).is_ok(),
@@ -1350,9 +1515,120 @@ pub fn download_job(
         if show.as_ref().is_some_and(|s| s.transcribe) && transcriber_installed() {
             let _ = p.transcribe(e.id);
         }
+        p.prune(e.show_id);
         p.changed(Some(e.show_id), Some(e.id));
     }
     Ok(Some(target.to_string_lossy().to_string()))
+}
+
+/// A web video's sound (YouTube), saved with yt-dlp as `<base>.<type>` (normally M4A).
+/// yt-dlp continues a partial download by itself. Returns the saved file.
+fn fetch_web_audio(
+    url: &str,
+    base: &Path,
+    progress: &dyn Fn(i64, i64, f64, i64),
+    stop: &dyn Fn() -> bool,
+) -> Result<PathBuf> {
+    use super::ytdlp;
+    let ytdlp_exe = exe("yt-dlp");
+    if !ytdlp_exe.exists() {
+        bail!("yt-dlp is not installed yet");
+    }
+    let settings = manager::get()?.settings();
+    let mut args = ytdlp::base_args(&settings);
+    if settings.speed_limit_kbps > 0 {
+        args.push("--limit-rate".into());
+        args.push(format!("{}K", settings.speed_limit_kbps));
+    }
+    args.extend(
+        [
+            "--newline", "--no-warnings", "--progress", "--no-mtime", "--no-playlist",
+            "--socket-timeout", "30", "--retries", "10",
+            // M4A sound when offered, else the small MP4 (its sound is kept when tagging).
+            "-f", "bestaudio[ext=m4a]/18/best[ext=mp4]/bestaudio/best",
+            "--progress-template",
+        ]
+        .map(String::from),
+    );
+    args.push(format!(
+        "download:{}%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|NA|NA|NA|NA|NA",
+        ytdlp::PROGRESS_TAG
+    ));
+    args.push("-o".into());
+    // yt-dlp reads '%' in the output name as a template field.
+    args.push(format!("{}.%(ext)s", base.to_string_lossy().replace('%', "%%")));
+    args.push("--print".into());
+    args.push("after_move:SAVED|%(filepath)s".into());
+    args.push("--".into());
+    args.push(url.to_string());
+
+    let mut child = hidden_command(&ytdlp_exe)
+        .args(&args)
+        .env("PYTHONIOENCODING", "utf-8")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("starting yt-dlp")?;
+    let pid = child.id();
+    let (tx, rx) = std::sync::mpsc::channel::<(bool, String)>();
+    for (is_err, pipe) in [
+        (false, child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>)),
+        (true, child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>)),
+    ] {
+        let Some(pipe) = pipe else { continue };
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            // Read bytes: a message in another code page must not end the reading.
+            let mut reader = BufReader::new(pipe);
+            let mut buf = Vec::new();
+            while reader.read_until(b'\n', &mut buf).map(|n| n > 0).unwrap_or(false) {
+                let line = String::from_utf8_lossy(&buf).trim_end().to_string();
+                buf.clear();
+                if tx.send((is_err, line)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    drop(tx);
+    let mut errors: Vec<String> = Vec::new();
+    let mut saved: Option<PathBuf> = None;
+    loop {
+        if stop() {
+            kill_tree(pid);
+            let _ = child.wait();
+            bail!("stopped");
+        }
+        match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok((is_err, line)) => {
+                if let Some(p) = ytdlp::parse_progress(&line) {
+                    progress(p.downloaded, p.total, p.speed, p.eta.max(-1));
+                } else if let Some(f) = line.strip_prefix("SAVED|").filter(|_| !is_err) {
+                    saved = Some(PathBuf::from(f.trim()));
+                } else if line.starts_with("ERROR:") || (is_err && line.contains("ERROR")) {
+                    errors.push(line.trim_start_matches("ERROR:").trim().to_string());
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let status = child.wait()?;
+    let saved = saved.filter(|p| p.is_file());
+    let (true, Some(saved)) = (status.success(), saved) else {
+        let msg = errors.join("\n");
+        bail!("{}", ytdlp::friendly_error(if msg.is_empty() { "yt-dlp could not download this video" } else { &msg }));
+    };
+    let size = std::fs::metadata(&saved).map(|m| m.len() as i64).unwrap_or(0);
+    progress(size, size, 0.0, 0);
+    Ok(saved)
+}
+
+/// The sharing picture of a web page (a YouTube channel's avatar, for example).
+fn page_image(url: &str) -> Option<String> {
+    let html = client(20).ok()?.get(url).send().ok()?.error_for_status().ok()?.text().ok()?;
+    feed::find_page_image(&html)
 }
 
 fn fetch_resumable(

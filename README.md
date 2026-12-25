@@ -5,7 +5,18 @@ and Deno.
 
 ## Features
 
-**Podcasts (new in 1.2)**
+**New in 1.3**
+- **Follow YouTube channels like podcasts.** Paste a channel's (or playlist's) link in
+  Podcasts → Add: its new videos are saved as sound (M4A) by themselves, tagged with the
+  title, channel, date and thumbnail. Shorts are left out. When YouTube's channel feed is
+  down, Reelstow reads the channel's page with yt-dlp instead.
+- **Keep only the latest downloads** of a show (1, 3, 5, 10 or 25): older episodes go to the
+  Recycle Bin, so a show can't fill the drive.
+- **Low disk space warning** when the download drive has less than 2 GB free; the free
+  space also shows on the download-folder button.
+- **Deno is kept up to date** like yt-dlp (YouTube needs both).
+
+**Podcasts (since 1.2)**
 - Switch to **Podcasts** at the top. Search the Apple Podcasts directory by name, or paste a
   feed (RSS) address, an Apple Podcasts link or a podcast's website.
 - **New episodes download by themselves** as they come out (per show, on by default), checked
@@ -112,7 +123,9 @@ flutter build windows --release             # build\windows\x64\runner\Release\
 
 Rust unit tests: `cd rust; cargo test`. Try the podcast engine on real feeds in a throwaway
 library: `$env:REELSTOW_HOME = "C:\temp\pods"; cargo run --release --example pod_check`
-(copy `bin\` from `%LOCALAPPDATA%\Reelstow` into it first).
+(copy `bin\` from `%LOCALAPPDATA%\Reelstow` into it first). The same way,
+`--example yt_channel_check -- <channel link>` follows a YouTube channel and downloads two
+videos' sound, and `--example tools_update` runs the yt-dlp/Deno update check.
 
 An integration test drives the real app through podcasts (a local test podcast, spoken by
 Windows' own voice, is subscribed to, downloaded, tagged, transcribed and searched):
@@ -128,8 +141,8 @@ Install the build on this PC with Desktop and Start menu shortcuts:
 ## Roadmap ideas
 
 Tray icon, drag-and-drop, built-in player (media_kit) that remembers where you stopped in
-an episode, keep only the latest N episodes per show, YouTube channels as podcasts,
-scheduled downloads, in-app browser media detection.
+an episode, scheduled downloads, in-app browser media detection, video (not only sound) for
+followed YouTube channels.
 
 ## License
 

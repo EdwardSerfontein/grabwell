@@ -142,11 +142,17 @@ Future<void> setPodcastOptions({
   required PlatformInt64 showId,
   required bool autoDownload,
   required bool transcribe,
+  required PlatformInt64 keepLatest,
 }) => RustLib.instance.api.crateApiAppSetPodcastOptions(
   showId: showId,
   autoDownload: autoDownload,
   transcribe: transcribe,
+  keepLatest: keepLatest,
 );
+
+/// Free space, in bytes, on the drive holding `path` (or its nearest existing parent).
+BigInt? freeSpace({required String path}) =>
+    RustLib.instance.api.crateApiAppFreeSpace(path: path);
 
 /// Look for new episodes now (one show, or all). Returns how many were found.
 Future<int> checkPodcasts({PlatformInt64? showId}) =>
